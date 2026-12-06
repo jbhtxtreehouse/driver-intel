@@ -169,8 +169,8 @@ function renderLoc(d){
   setHeader(L.name, true);
   const addr = [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr);
-  const roster = [['Receiving hours',L.hours],['Delivery days',L.days],['Contact',L.contact],
-                  ['Phone',L.phone],['Overnight (roster)',L.overnight],['Cust code',L.code]]
+  const roster = [['Receiving hours',L.hours],['Delivery days',L.days],
+                  ['Overnight (roster)',L.overnight],['Cust code',L.code]]
     .filter(r=>r[1] && r[1]!=='N/A');
   const intel = d.summary.map(s => {
     if(!s.value) return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans none">No reports yet</div></div>`;
@@ -186,7 +186,6 @@ function renderLoc(d){
       <div class="muted">${esc(addr) || 'No street address on file'}</div>
       <div class="links">
         <a href="https://www.google.com/maps/dir/?api=1&destination=${dest}" target="_blank">Directions</a>
-        ${L.phone ? `<a href="tel:${esc((L.phone.match(/[\d-]{10,}/)||[''])[0])}">Call</a>` : ''}
         <button onclick="shareLink()">Copy link</button>
       </div>
     </div>
