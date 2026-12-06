@@ -86,7 +86,7 @@
 <header>
   <h1 id="title"><span>TreeHouse Driver Intel</span></h1>
   <div class="searchrow" id="searchrow">
-    <input id="q" type="search" placeholder="Search customer, city, state, code" autocomplete="off">
+    <input id="q" type="search" placeholder="Search customer, city, state" autocomplete="off">
     <button class="pill" id="near">Near me</button>
   </div>
 </header>
@@ -137,7 +137,7 @@ function setBar(html){ $('#bar').style.display = html ? 'block' : 'none'; $('#ba
 function renderList(){
   S.view='list'; S.current=null; setHeader('TreeHouse Driver Intel', false); setBar('');
   const q = $('#q').value.trim().toLowerCase();
-  let items = S.locations.filter(l => !q || [l.name,l.city,l.state,l.code,l.id].join(' ').toLowerCase().includes(q));
+  let items = S.locations.filter(l => !q || [l.name,l.city,l.state].join(' ').toLowerCase().includes(q));
   if (S.nearOn && S.here){
     items.forEach(l => l.dist = (l.lat!=null) ? miles(S.here.lat,S.here.lng,l.lat,l.lng) : null);
     items.sort((a,b)=>(a.dist==null)-(b.dist==null) || a.dist-b.dist);
@@ -146,7 +146,7 @@ function renderList(){
   $('#main').innerHTML = '<div class="list">' + (shown.map(l => `
     <div class="item" onclick="openLoc('${esc(l.id)}')">
       <div><div class="nm">${esc(l.name)}</div>
-        <div class="muted small">${esc(l.city)}${l.state?', '+esc(l.state):''}${l.code?' · '+esc(l.code):''}
+        <div class="muted small">${esc(l.city)}${l.state?', '+esc(l.state):''}
         ${S.nearOn && l.dist!=null ? ' · <b>'+l.dist.toFixed(l.dist<10?1:0)+' mi</b>' : ''}</div></div>
       <span class="badge ${l.n?'has':''}">${l.n ? l.n+' report'+(l.n>1?'s':'') : 'No reports'}</span>
     </div>`).join('') || '<div class="spin">No matches.</div>') +
@@ -170,7 +170,7 @@ function renderLoc(d){
   const addr = [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr);
   const roster = [['Receiving hours',L.hours],['Delivery days',L.days],
-                  ['Overnight (roster)',L.overnight],['Cust code',L.code]]
+                  ['Overnight (roster)',L.overnight]]
     .filter(r=>r[1] && r[1]!=='N/A');
   const intel = d.summary.map(s => {
     if(!s.value) return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans none">No reports yet</div></div>`;
