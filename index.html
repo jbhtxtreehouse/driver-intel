@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>TreeHouse Driver Intel</title>
+<meta name="theme-color" content="#1d1f21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Driver Intel">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root{
+    --bg:#f4f2ee; --card:#fff; --ink:#1d1f21; --mute:#6b6f74; --line:#e2ded6;
+    --accent:#c8551b; --accent-ink:#fff; --good:#2f7a3b; --warn:#b7791f; --bad:#b3261e;
+    --r:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  button{font:inherit}
+  header{position:sticky;top:0;z-index:5;background:var(--ink);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 14px 10px}
+  header h1{margin:0 0 8px;font-size:17px;font-weight:700;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+  header h1 .back{background:none;border:0;color:#fff;font-size:22px;padding:0 6px 0 0;cursor:pointer}
+  .searchrow{display:flex;gap:8px}
+  .searchrow input{flex:1;border:0;border-radius:10px;padding:12px 12px;font-size:16px}
+  .pill{border:1px solid #fff4;background:transparent;color:#fff;border-radius:10px;padding:0 12px;white-space:nowrap}
+  .pill.on{background:var(--accent);border-color:var(--accent)}
+  main{padding:12px 12px 110px;max-width:720px;margin:0 auto}
+  .muted{color:var(--mute)}
+  .small{font-size:13px}
+  .list .item{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);
+    border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:8px;cursor:pointer}
+  .item .nm{font-weight:650}
+  .badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:#efe9df;color:#5a4a33;white-space:nowrap}
+  .badge.has{background:#e3f0e5;color:var(--good)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+  .card h2{font-size:18px;margin:0 0 4px}
+  .card h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);margin:0 0 10px}
+  .row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+  .row:first-of-type{border-top:0}
+  .row .k{color:var(--mute);font-size:14px}
+  .row .v{font-weight:600;text-align:right}
+  .intel .q{padding:10px 0;border-top:1px solid var(--line)}
+  .intel .q:first-of-type{border-top:0}
+  .intel .lbl{font-size:13px;color:var(--mute)}
+  .intel .ans{font-size:17px;font-weight:700;margin:2px 0}
+  .intel .meta{font-size:12px;color:var(--mute)}
+  .intel .none{color:#a09a90;font-style:italic;font-weight:500;font-size:15px}
+  .stale{color:var(--warn)!important}
+  .btn{display:block;width:100%;border:0;border-radius:12px;padding:15px;font-weight:700;font-size:17px;cursor:pointer}
+  .btn.primary{background:var(--accent);color:var(--accent-ink)}
+  .btn.ghost{background:#fff;border:1px solid var(--line);color:var(--ink)}
+  .btn:disabled{opacity:.5}
+  .bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:linear-gradient(transparent,var(--bg) 30%);z-index:4}
+  .bar .inner{max-width:720px;margin:0 auto;display:flex;gap:8px}
+  .links{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .links a,.links button{flex:1;text-align:center;text-decoration:none;border:1px solid var(--line);border-radius:10px;
+    padding:10px;color:var(--ink);background:#faf8f4;font-weight:600;font-size:14px;min-width:120px;cursor:pointer}
+  .note{padding:10px 0;border-top:1px solid var(--line)}
+  .note:first-of-type{border-top:0}
+  .photos{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:#ddd}
+  /* form */
+  label.f{display:block;font-weight:650;margin:16px 0 6px}
+  input.t,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px;background:#fff}
+  textarea{min-height:80px;resize:vertical}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:9px 14px;font-size:15px;cursor:pointer}
+  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .parked{display:flex;gap:10px;align-items:flex-start;background:#fff6e8;border:1px solid #f0d9b0;border-radius:12px;padding:12px}
+  .parked input{width:22px;height:22px;margin-top:2px}
+  .two{display:flex;gap:8px}.two>div{flex:1}
+  .thumbs{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .thumbs img{width:72px;height:72px;object-fit:cover;border-radius:8px}
+  .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;
+    border-radius:10px;z-index:20;font-weight:600;box-shadow:0 6px 20px #0003}
+  .spin{padding:40px;text-align:center;color:var(--mute)}
+  .err{color:var(--bad);font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"><span>TreeHouse Driver Intel</span></h1>
+  <div class="searchrow" id="searchrow">
+    <input id="q" type="search" placeholder="Search customer, city, state, code" autocomplete="off">
+    <button class="pill" id="near">Near me</button>
+  </div>
+</header>
+<main id="main"><div class="spin">Loading locations…</div></main>
+<div class="bar" id="bar" style="display:none"><div class="inner" id="barInner"></div></div>
+
+<script>
+const API_URL = 'https://script.google.com/macros/s/AKfycbxoP2F8wu28Zq_x_o-OzC1EWmi-CFsIaSghLQUvDvY-GgUMQDgsuhQai0_xTEplFeX4/exec';
+const INITIAL_LOC = new URLSearchParams(location.search).get('loc') || '';
+const APP_URL = location.origin + location.pathname;
+let S = { locations: [], questions: [], here: null, nearOn: false, view: 'list', current: null };
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
+async function call(fn, arg){
+  let r;
+  if (fn === 'apiSubmitSurvey') {
+    r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
+      headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'submit', payload:arg}) });
+  } else {
+    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo'}[fn];
+    r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
+  }
+  if (!r.ok) throw new Error('Network error ' + r.status);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Server error');
+  if (fn === 'apiGetBootstrap') { try { localStorage.setItem('boot', JSON.stringify(j.data)); } catch(e){} }
+  return j.data;
+}
+function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),2600); }
+function ago(ts){
+  if(!ts) return ''; const d=Math.floor((Date.now()-ts)/864e5);
+  if(d<=0) return 'today'; if(d===1) return 'yesterday'; if(d<60) return d+' days ago';
+  const m=Math.round(d/30); return m<24 ? m+' mo ago' : Math.round(d/365)+' yr ago';
+}
+function miles(a,b,c,d){ const R=3958.8,r=x=>x*Math.PI/180; const dl=r(c-a),dn=r(d-b);
+  const h=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+function store(k,v){ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v);}catch(e){ return null; } }
+function setHeader(text, back){
+  $('#title').innerHTML = (back ? '<button class="back" onclick="goList()">‹</button>' : '') + '<span>'+esc(text)+'</span>';
+  $('#searchrow').style.display = back ? 'none' : 'flex';
+}
+function setBar(html){ $('#bar').style.display = html ? 'block' : 'none'; $('#barInner').innerHTML = html || ''; }
+
+/* ---------- list ---------- */
+function renderList(){
+  S.view='list'; S.current=null; setHeader('TreeHouse Driver Intel', false); setBar('');
+  const q = $('#q').value.trim().toLowerCase();
+  let items = S.locations.filter(l => !q || [l.name,l.city,l.state,l.code,l.id].join(' ').toLowerCase().includes(q));
+  if (S.nearOn && S.here){
+    items.forEach(l => l.dist = (l.lat!=null) ? miles(S.here.lat,S.here.lng,l.lat,l.lng) : null);
+    items.sort((a,b)=>(a.dist==null)-(b.dist==null) || a.dist-b.dist);
+  } else items.sort((a,b)=>a.name.localeCompare(b.name));
+  const shown = items.slice(0,120);
+  $('#main').innerHTML = '<div class="list">' + (shown.map(l => `
+    <div class="item" onclick="openLoc('${esc(l.id)}')">
+      <div><div class="nm">${esc(l.name)}</div>
+        <div class="muted small">${esc(l.city)}${l.state?', '+esc(l.state):''}${l.code?' · '+esc(l.code):''}
+        ${S.nearOn && l.dist!=null ? ' · <b>'+l.dist.toFixed(l.dist<10?1:0)+' mi</b>' : ''}</div></div>
+      <span class="badge ${l.n?'has':''}">${l.n ? l.n+' report'+(l.n>1?'s':'') : 'No reports'}</span>
+    </div>`).join('') || '<div class="spin">No matches.</div>') +
+    (items.length>shown.length ? `<div class="muted small" style="text-align:center">Showing ${shown.length} of ${items.length}. Keep typing to narrow it down.</div>` : '') + '</div>';
+}
+function goList(){ history.pushState({v:'list'}, '', APP_URL); renderList(); }
+
+/* ---------- location detail ---------- */
+async function openLoc(id, noPush){
+  if(!noPush) history.pushState({v:'loc', id}, '', APP_URL + '?loc=' + encodeURIComponent(id));
+  S.view='loc'; setHeader('Location', true); setBar('');
+  $('#main').innerHTML = '<div class="spin">Loading location…</div>';
+  try{
+    const d = await call('apiGetLocation', id);
+    S.current = d; renderLoc(d);
+  }catch(e){ $('#main').innerHTML = '<div class="card err">'+esc(e.message||e)+'</div>'; }
+}
+function renderLoc(d){
+  const L = d.loc;
+  setHeader(L.name, true);
+  const addr = [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
+  const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr);
+  const roster = [['Receiving hours',L.hours],['Delivery days',L.days],['Contact',L.contact],
+                  ['Phone',L.phone],['Overnight (roster)',L.overnight],['Cust code',L.code]]
+    .filter(r=>r[1] && r[1]!=='N/A');
+  const intel = d.summary.map(s => {
+    if(!s.value) return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans none">No reports yet</div></div>`;
+    const old = (Date.now()-s.ts) > 180*864e5;
+    const conf = s.total>1 ? `${s.agree} of ${s.total} drivers agree · ` : '';
+    return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans">${esc(s.value)}</div>
+      <div class="meta ${old?'stale':''}">${conf}${esc(ago(s.ts))}${s.by?' · '+esc(s.by):''}${old?' · may be outdated':''}</div></div>`;
+  }).join('');
+  const notes = d.notes.map(n=>`<div class="note"><div>${esc(n.text)}</div><div class="meta muted small">${esc(n.by)} · ${esc(ago(n.ts))}</div></div>`).join('');
+  $('#main').innerHTML = `
+    <div class="card">
+      <h2>${esc(L.name)}</h2>
+      <div class="muted">${esc(addr) || 'No street address on file'}</div>
+      <div class="links">
+        <a href="https://www.google.com/maps/dir/?api=1&destination=${dest}" target="_blank">Directions</a>
+        ${L.phone ? `<a href="tel:${esc((L.phone.match(/[\d-]{10,}/)||[''])[0])}">Call</a>` : ''}
+        <button onclick="shareLink()">Copy link</button>
+      </div>
+    </div>
+    <div class="card intel"><h3>Driver reports · ${d.surveyCount} total${d.lastTs?' · last '+esc(ago(d.lastTs)):''}</h3>${intel}</div>
+    ${notes ? `<div class="card"><h3>Driver notes</h3>${notes}</div>` : ''}
+    ${d.photos.length ? `<div class="card"><h3>Photos</h3><div class="photos" id="ph">${d.photos.map(p=>`<img data-id="${esc(p.id)}" alt="">`).join('')}</div></div>` : ''}
+    ${roster.length ? `<div class="card"><h3>From the customer roster</h3>${roster.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span></div>`).join('')}</div>` : ''}`;
+  setBar('<button class="btn primary" onclick="openForm()">+ Add a report for this stop</button>');
+  document.querySelectorAll('#ph img').forEach(img => call('apiGetPhoto', img.dataset.id).then(src=>img.src=src).catch(()=>img.remove()));
+}
+function shareLink(){
+  const url = APP_URL + '?loc=' + encodeURIComponent(S.current.loc.id);
+  (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+    .then(()=>toast('Link copied')).catch(()=>prompt('Copy this link:', url));
+}
+
+/* ---------- survey form ---------- */
+let F = { answers:{}, photos:[] };
+function openForm(){
+  const L = S.current.loc; F = { answers:{}, photos:[] };
+  S.view='form'; setHeader('Report: '+L.name, true);
+  $('#title .back').onclick = () => renderLoc(S.current);
+  const qs = S.questions.map(q => {
+    let input;
+    if(q.type==='choice') input = `<div class="chips" data-k="${esc(q.key)}">${q.options.map(o=>`<button type="button" class="chip" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+    else if(q.type==='number') input = `<input class="t" inputmode="decimal" data-k="${esc(q.key)}" placeholder="Leave blank if unsure">`;
+    else input = `<textarea data-k="${esc(q.key)}" placeholder="Leave blank if unsure"></textarea>`;
+    return `<label class="f">${esc(q.label)}</label>${input}`;
+  }).join('');
+  $('#main').innerHTML = `
+    <div class="card">
+      <label class="parked"><input type="checkbox" id="parked"><span><b>I'm parked.</b><br><span class="small muted">Only fill this out when the truck is stopped.</span></span></label>
+      <div class="two">
+        <div><label class="f">Your name</label><input class="t" id="driver" value="${esc(store('driver')||'')}"></div>
+        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
+      </div>
+      <p class="small muted" style="margin:14px 0 0">Answer what you know. Skip what you don't. Tap a selected answer again to clear it.</p>
+      ${qs}
+      <label class="f">Anything else drivers should know?</label>
+      <textarea id="notes" placeholder="Gate codes are NOT for this app. Tips, warnings, where to wait…"></textarea>
+      <label class="f">Photos (optional, up to 4)</label>
+      <input type="file" id="pics" accept="image/*" capture="environment" multiple>
+      <div class="thumbs" id="thumbs"></div>
+    </div>`;
+  document.querySelectorAll('.chips').forEach(g => g.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if(!b) return;
+    const k = g.dataset.k, on = b.classList.contains('on');
+    g.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));
+    if(on) delete F.answers[k]; else { b.classList.add('on'); F.answers[k]=b.dataset.v; }
+  }));
+  $('#pics').addEventListener('change', async e => {
+    for(const f of [...e.target.files]){ if(F.photos.length>=4) break; F.photos.push(await shrink(f)); }
+    $('#thumbs').innerHTML = F.photos.map(p=>`<img src="${p}">`).join('');
+    e.target.value='';
+  });
+  setBar('<button class="btn primary" id="send" onclick="submitForm()">Submit report</button>');
+  window.scrollTo(0,0);
+}
+function shrink(file){
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const max=1280, s=Math.min(1, max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas'); c.width=img.width*s; c.height=img.height*s;
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg',0.75)); };
+    img.src = url;
+  });
+}
+async function submitForm(){
+  if(!$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
+  const driver = $('#driver').value.trim(); if(!driver){ toast('Add your name'); $('#driver').focus(); return; }
+  document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const v=el.value.trim(); if(v) F.answers[el.dataset.k]=v; });
+  const notes = $('#notes').value.trim();
+  if(!Object.keys(F.answers).length && !notes && !F.photos.length){ toast('Nothing to submit yet'); return; }
+  store('driver', driver); store('truck', $('#truck').value.trim());
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+  const payload = { locId:S.current.loc.id, driver, truck:$('#truck').value.trim(), answers:F.answers, notes, photos:F.photos,
+                    lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
+  try{
+    await call('apiSubmitSurvey', payload);
+    toast('Report saved. Thanks.');
+    const l = S.locations.find(x=>x.id===payload.locId); if(l) l.n++;
+    openLoc(payload.locId, true);
+  }catch(e){ btn.disabled=false; btn.textContent='Submit report'; toast('Failed: '+(e.message||e)); }
+}
+
+/* ---------- near me ---------- */
+$('#near').addEventListener('click', () => {
+  if(S.nearOn){ S.nearOn=false; $('#near').classList.remove('on'); renderList(); return; }
+  if(!navigator.geolocation){ toast('Location not available on this device'); return; }
+  $('#near').textContent='Locating…';
+  navigator.geolocation.getCurrentPosition(p => {
+    S.here={lat:p.coords.latitude,lng:p.coords.longitude}; S.nearOn=true;
+    $('#near').textContent='Near me'; $('#near').classList.add('on'); renderList();
+  }, () => { $('#near').textContent='Near me'; toast('Location permission denied'); }, {enableHighAccuracy:false, timeout:10000});
+});
+$('#q').addEventListener('input', () => renderList());
+
+window.addEventListener('popstate', e => {
+  const st = e.state || {};
+  if(st.v==='loc' && st.id) openLoc(st.id, true); else renderList();
+});
+
+/* ---------- boot ---------- */
+// show last-known list instantly (handy with weak signal), then refresh
+let booted = false;
+function boot(d){ S.locations = d.locations; S.questions = d.questions;
+  if(!booted){ booted = true; history.replaceState(INITIAL_LOC?{v:'loc',id:INITIAL_LOC}:{v:'list'}, '');
+    if(INITIAL_LOC) openLoc(INITIAL_LOC, true); else renderList(); }
+  else if(S.view==='list') renderList(); }
+try { const c = localStorage.getItem('boot'); if (c) boot(JSON.parse(c)); } catch(e){}
+call('apiGetBootstrap').then(boot).catch(e => {
+  if(!booted) $('#main').innerHTML = '<div class="card err">Could not load: '+esc(e.message||e)+'</div>';
+  else toast('Offline. Showing saved list.');
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
