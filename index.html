@@ -41,6 +41,12 @@
   .grp .muted{color:#c9c6bf}
   .chev{display:inline-block;width:14px}
   .sub{margin:-2px 0 10px 12px;border-left:3px solid var(--line);padding-left:8px}
+  .grp.fav{background:#b8860b}
+  .grp.fav .muted{color:#fbeec9}
+  .sub.fav{border-left-color:#e2b54a}
+  .right{display:flex;align-items:center;gap:8px}
+  .star{font-size:22px;line-height:1;color:#c9c2b6;padding:4px 2px;cursor:pointer;user-select:none}
+  .star.on{color:#e2a400}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
   .card h2{font-size:18px;margin:0 0 4px}
   .card h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);margin:0 0 10px}
@@ -145,14 +151,26 @@ function custOf(l){ return (l.cust || String(l.name).split('|')[0]).trim().toUpp
 function stopLabel(l){ const p=String(l.name).split('|'); const left=p[0].trim(), c=custOf(l);
   const dc = left.toUpperCase().startsWith(c) ? left.slice(c.length).trim() : '';
   return (dc ? dc+' · ' : '') + (l.city||'') + (l.state?', '+l.state:''); }
+let FAV = [];
+try { FAV = JSON.parse(localStorage.getItem('favs')||'[]'); } catch(e){}
+const isFav = id => FAV.includes(id);
+function toggleFav(id, ev){
+  if(ev) ev.stopPropagation();
+  FAV = isFav(id) ? FAV.filter(x=>x!==id) : FAV.concat(id);
+  try{ localStorage.setItem('favs', JSON.stringify(FAV)); }catch(e){}
+  toast(isFav(id) ? 'Added to favorites' : 'Removed from favorites');
+  if(S.view==='list') renderList(); else if(S.view==='loc' && S.current) renderLoc(S.current);
+}
+function starHTML(id){ const on=isFav(id);
+  return `<span class="star ${on?'on':''}" title="${on?'Remove from':'Add to'} favorites" onclick="toggleFav('${esc(id)}',event)">${on?'★':'☆'}</span>`; }
 function itemHTML(l, inGroup){
   return `<div class="item" onclick="openLoc('${esc(l.id)}')">
       <div><div class="nm">${esc(inGroup ? stopLabel(l) : l.name)}</div>
         <div class="muted small">${inGroup ? '' : esc(l.city)+(l.state?', '+esc(l.state):'')}
         ${S.nearOn && l.dist!=null ? (inGroup?'':' · ')+'<b>'+l.dist.toFixed(l.dist<10?1:0)+' mi</b>' : ''}</div></div>
-      <span class="badge ${l.n?'has':''}">${l.n ? l.n+' report'+(l.n>1?'s':'') : 'No reports'}</span>
+      <div class="right"><span class="badge ${l.n?'has':''}">${l.n ? l.n+' report'+(l.n>1?'s':'') : 'No reports'}</span>${starHTML(l.id)}</div>
     </div>`; }
-function toggleGroup(c){ OPEN[c]=!OPEN[c]; try{localStorage.setItem('openGroups',JSON.stringify(OPEN))}catch(e){} renderList(); }
+function toggleGroup(c){ if(c!=='__noop') OPEN[c]=!OPEN[c]; try{localStorage.setItem('openGroups',JSON.stringify(OPEN))}catch(e){} renderList(); }
 function renderList(){
   S.view='list'; S.current=null; setHeader('TreeHouse Driver Intel', false); setBar('');
   const q = $('#q').value.trim().toLowerCase();
@@ -172,7 +190,13 @@ function renderList(){
   const groups = {};
   items.forEach(l => (groups[custOf(l)] = groups[custOf(l)] || []).push(l));
   const names = Object.keys(groups).sort();
-  $('#main').innerHTML = '<div class="list">' + names.map(c => {
+  // favorites (saved on this phone only) pinned on top
+  const favs = S.locations.filter(l => isFav(l.id)).sort((a,b)=>a.name.localeCompare(b.name));
+  const favOpen = OPEN['__fav'] !== false;
+  const favHTML = favs.length ? `<div class="grp fav" onclick="OPEN['__fav']=(OPEN['__fav']===false);toggleGroup('__noop')">
+        <div><span class="chev">${favOpen?'▾':'▸'}</span> <b>★ FAVORITES</b> <span class="muted small">${favs.length} stop${favs.length>1?'s':''}</span></div>
+      </div>` + (favOpen ? '<div class="sub fav">'+favs.map(l=>itemHTML(l,false)).join('')+'</div>' : '') : '';
+  $('#main').innerHTML = '<div class="list">' + favHTML + names.map(c => {
     const g = groups[c].sort((a,b)=>stopLabel(a).localeCompare(stopLabel(b)));
     const reps = g.reduce((t,l)=>t+(l.n||0),0);
     const open = !!OPEN[c];
@@ -216,6 +240,7 @@ function renderLoc(d){
       <div class="muted">${esc(addr) || 'No street address on file'}</div>
       <div class="links">
         <a href="https://www.google.com/maps/dir/?api=1&destination=${dest}" target="_blank">Directions</a>
+        <button onclick="toggleFav('${esc(L.id)}')">${isFav(L.id)?'★ Favorite':'☆ Add to favorites'}</button>
         <button onclick="shareLink()">Copy link</button>
       </div>
     </div>
