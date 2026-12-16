@@ -91,6 +91,15 @@
     border-radius:10px;z-index:20;font-weight:600;box-shadow:0 6px 20px #0003}
   .spin{padding:40px;text-align:center;color:var(--mute)}
   .err{color:var(--bad);font-weight:600}
+  /* home */
+  .home .tile{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+    padding:18px 16px;margin-bottom:10px;cursor:pointer}
+  .home .tile .ic{font-size:30px;width:44px;text-align:center}
+  .home .tile .t1{font-weight:750;font-size:18px}
+  .home .tile .t2{color:var(--mute);font-size:14px}
+  .home .tile.post{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .home .tile.post .t2{color:#c9c6bf}
+  .req{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -106,9 +115,18 @@
 
 <script>
 const API_URL = 'https://script.google.com/macros/s/AKfycbxoP2F8wu28Zq_x_o-OzC1EWmi-CFsIaSghLQUvDvY-GgUMQDgsuhQai0_xTEplFeX4/exec';
-const INITIAL_LOC = new URLSearchParams(location.search).get('loc') || '';
+const QS = new URLSearchParams(location.search);
+const INITIAL_LOC = QS.get('loc') || '';
+const INITIAL_MODE = QS.get('m') || '';
 const APP_URL = location.origin + location.pathname;
-let S = { locations: [], questions: [], here: null, nearOn: false, view: 'list', current: null };
+// mode: 'home' | 'deliveries' | 'shops' | 'post'
+let S = { locations: [], shops: [], questions: [], postQuestions: [], here: null, nearOn: false, view: 'home', mode: 'home', current: null };
+const MODES = {
+  deliveries: { title: 'Deliveries', ph: 'Search customer, city, state' },
+  shops: { title: 'JB Hunt Shops', ph: 'Search shop, city, state' }
+};
+const modeOfId = id => String(id).indexOf('JBH-') === 0 ? 'shops' : 'deliveries';
+const listFor = m => m === 'shops' ? S.shops : S.locations;
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -116,9 +134,10 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  if (fn === 'apiSubmitSurvey') {
+  if (fn === 'apiSubmitSurvey' || fn === 'apiSubmitPostTrip') {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
-      headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'submit', payload:arg}) });
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body: JSON.stringify({action: fn === 'apiSubmitSurvey' ? 'submit' : 'posttrip', payload:arg}) });
   } else {
     const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
@@ -138,9 +157,10 @@ function ago(ts){
 function miles(a,b,c,d){ const R=3958.8,r=x=>x*Math.PI/180; const dl=r(c-a),dn=r(d-b);
   const h=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
 function store(k,v){ try{ if(v===undefined) return localStorage.getItem(k); localStorage.setItem(k,v);}catch(e){ return null; } }
-function setHeader(text, back){
-  $('#title').innerHTML = (back ? '<button class="back" onclick="goList()">‹</button>' : '') + '<span>'+esc(text)+'</span>';
-  $('#searchrow').style.display = back ? 'none' : 'flex';
+// back: false = no back button; otherwise the name of the function the back button calls
+function setHeader(text, back, search){
+  $('#title').innerHTML = (back ? '<button class="back" onclick="'+back+'()">‹</button>' : '') + '<span>'+esc(text)+'</span>';
+  $('#searchrow').style.display = search ? 'flex' : 'none';
 }
 function setBar(html){ $('#bar').style.display = html ? 'block' : 'none'; $('#barInner').innerHTML = html || ''; }
 
@@ -161,26 +181,31 @@ function toggleFav(id, ev){
   toast(isFav(id) ? 'Added to favorites' : 'Removed from favorites');
   if(S.view==='list') renderList(); else if(S.view==='loc' && S.current) renderLoc(S.current);
 }
+function subLine(l){ return l.kind==='shop' ? esc(l.type||'') : esc(l.city)+(l.state?', '+esc(l.state):''); }
 function starHTML(id){ const on=isFav(id);
   return `<span class="star ${on?'on':''}" title="${on?'Remove from':'Add to'} favorites" onclick="toggleFav('${esc(id)}',event)">${on?'★':'☆'}</span>`; }
 function itemHTML(l, inGroup){
   return `<div class="item" onclick="openLoc('${esc(l.id)}')">
       <div><div class="nm">${esc(inGroup ? stopLabel(l) : l.name)}</div>
-        <div class="muted small">${inGroup ? '' : esc(l.city)+(l.state?', '+esc(l.state):'')}
+        <div class="muted small">${inGroup ? '' : subLine(l)}
         ${S.nearOn && l.dist!=null ? (inGroup?'':' · ')+'<b>'+l.dist.toFixed(l.dist<10?1:0)+' mi</b>' : ''}</div></div>
       <div class="right"><span class="badge ${l.n?'has':''}">${l.n ? l.n+' report'+(l.n>1?'s':'') : 'No reports'}</span>${starHTML(l.id)}</div>
     </div>`; }
 function toggleGroup(c){ if(c!=='__noop') OPEN[c]=!OPEN[c]; try{localStorage.setItem('openGroups',JSON.stringify(OPEN))}catch(e){} renderList(); }
 function renderList(){
-  S.view='list'; S.current=null; setHeader('TreeHouse Driver Intel', false); setBar('');
+  if(!MODES[S.mode]) return renderHome();
+  S.view='list'; S.current=null; setHeader(MODES[S.mode].title, 'goHome', true); setBar('');
+  $('#q').placeholder = MODES[S.mode].ph;
+  const all = listFor(S.mode);
   const q = $('#q').value.trim().toLowerCase();
-  let items = S.locations.filter(l => !q || [l.name,l.cust,l.city,l.state].join(' ').toLowerCase().includes(q));
-  // flat list when searching or using Near me
-  if (q || (S.nearOn && S.here)) {
+  let items = all.filter(l => !q || [l.name,l.cust,l.city,l.state,l.type].join(' ').toLowerCase().includes(q));
+  if (S.mode==='shops' && !all.length){ $('#main').innerHTML = '<div class="spin">No shops loaded yet.</div>'; return; }
+  // flat list when searching, using Near me, or looking at shops
+  if (q || (S.nearOn && S.here) || S.mode==='shops') {
     if (S.nearOn && S.here){
       items.forEach(l => l.dist = (l.lat!=null) ? miles(S.here.lat,S.here.lng,l.lat,l.lng) : null);
       items.sort((a,b)=>(a.dist==null)-(b.dist==null) || a.dist-b.dist);
-    } else items.sort((a,b)=>a.name.localeCompare(b.name));
+    } else items.sort((a,b)=>(isFav(b.id)-isFav(a.id)) || a.name.localeCompare(b.name));
     const shown = items.slice(0,120);
     $('#main').innerHTML = '<div class="list">' + (shown.map(l=>itemHTML(l,false)).join('') || '<div class="spin">No matches.</div>') +
       (items.length>shown.length ? `<div class="muted small" style="text-align:center">Showing ${shown.length} of ${items.length}. Keep typing to narrow it down.</div>` : '') + '</div>';
@@ -191,7 +216,7 @@ function renderList(){
   items.forEach(l => (groups[custOf(l)] = groups[custOf(l)] || []).push(l));
   const names = Object.keys(groups).sort();
   // favorites (saved on this phone only) pinned on top
-  const favs = S.locations.filter(l => isFav(l.id)).sort((a,b)=>a.name.localeCompare(b.name));
+  const favs = all.filter(l => isFav(l.id)).sort((a,b)=>a.name.localeCompare(b.name));
   const favOpen = OPEN['__fav'] !== false;
   const favHTML = favs.length ? `<div class="grp fav" onclick="OPEN['__fav']=(OPEN['__fav']===false);toggleGroup('__noop')">
         <div><span class="chev">${favOpen?'▾':'▸'}</span> <b>★ FAVORITES</b> <span class="muted small">${favs.length} stop${favs.length>1?'s':''}</span></div>
@@ -206,12 +231,32 @@ function renderList(){
       </div>` + (open ? '<div class="sub">'+g.map(l=>itemHTML(l,true)).join('')+'</div>' : '');
   }).join('') + '</div>';
 }
-function goList(){ history.pushState({v:'list'}, '', APP_URL); renderList(); }
+function goList(){ history.pushState({v:'list', m:S.mode}, '', APP_URL + '?m=' + S.mode); renderList(); }
+function goHome(){ history.pushState({v:'home'}, '', APP_URL); renderHome(); }
+function openMode(m){
+  S.mode = m; $('#q').value = '';
+  if (m === 'post'){ history.pushState({v:'post'}, '', APP_URL + '?m=post'); openPostForm(); return; }
+  goList();
+}
+
+/* ---------- home ---------- */
+function renderHome(){
+  S.view='home'; S.mode='home'; S.current=null; setHeader('TreeHouse Driver Intel', false, false); setBar('');
+  const dn = S.locations.reduce((t,l)=>t+(l.n||0),0), sn = S.shops.reduce((t,l)=>t+(l.n||0),0);
+  $('#main').innerHTML = `<div class="home">
+    <div class="tile" onclick="openMode('deliveries')"><div class="ic">📦</div>
+      <div><div class="t1">Deliveries</div><div class="t2">${S.locations.length} customer stops${dn?' · '+dn+' reports':''}</div></div></div>
+    <div class="tile" onclick="openMode('shops')"><div class="ic">🔧</div>
+      <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
+    <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
+      <div><div class="t1">Post-Trip Report</div><div class="t2">Trailer check after you drop</div></div></div>
+  </div>`;
+}
 
 /* ---------- location detail ---------- */
 async function openLoc(id, noPush){
   if(!noPush) history.pushState({v:'loc', id}, '', APP_URL + '?loc=' + encodeURIComponent(id));
-  S.view='loc'; setHeader('Location', true); setBar('');
+  S.view='loc'; S.mode = modeOfId(id); setHeader('Location', 'goList', false); setBar('');
   $('#main').innerHTML = '<div class="spin">Loading location…</div>';
   try{
     const d = await call('apiGetLocation', id);
@@ -220,12 +265,15 @@ async function openLoc(id, noPush){
 }
 function renderLoc(d){
   const L = d.loc;
-  setHeader(L.name, true);
-  const addr = [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
-  const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr);
-  const roster = [['Receiving hours',L.hours],['Delivery days',L.days],
-                  ['Overnight (roster)',L.overnight]]
+  setHeader(L.name, 'goList', false);
+  const shop = L.kind === 'shop';
+  const addr = shop ? (L.addr || '') : [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
+  const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr || L.name);
+  const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Phone',L.phone],['Hours',L.hours],['Exit / directions',L.directions]]
+                       : [['Receiving hours',L.hours],['Delivery days',L.days],['Overnight (roster)',L.overnight]])
     .filter(r=>r[1] && r[1]!=='N/A');
+  const rosterTitle = shop ? 'From the JB Hunt shop list' : 'From the customer roster';
+  const rowV = r => r[0]==='Phone' ? `<a href="tel:${esc(String(r[1]).replace(/[^0-9+]/g,''))}">${esc(r[1])}</a>` : esc(r[1]);
   const intel = d.summary.map(s => {
     if(!s.value) return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans none">No reports yet</div></div>`;
     const old = (Date.now()-s.ts) > 180*864e5;
@@ -247,7 +295,7 @@ function renderLoc(d){
     <div class="card intel"><h3>Driver reports · ${d.surveyCount} total${d.lastTs?' · last '+esc(ago(d.lastTs)):''}</h3>${intel}</div>
     ${notes ? `<div class="card"><h3>Driver notes</h3>${notes}</div>` : ''}
     ${d.photos.length ? `<div class="card"><h3>Photos</h3><div class="photos" id="ph">${d.photos.map(p=>`<img data-id="${esc(p.id)}" alt="">`).join('')}</div></div>` : ''}
-    ${roster.length ? `<div class="card"><h3>From the customer roster</h3>${roster.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span></div>`).join('')}</div>` : ''}`;
+    ${roster.length ? `<div class="card"><h3>${rosterTitle}</h3>${roster.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${rowV(r)}</span></div>`).join('')}</div>` : ''}`;
   setBar('<button class="btn primary" onclick="openForm()">+ Add a report for this stop</button>');
   document.querySelectorAll('#ph img').forEach(img => call('apiGetPhoto', img.dataset.id).then(src=>img.src=src).catch(()=>img.remove()));
 }
@@ -259,32 +307,17 @@ function shareLink(){
 
 /* ---------- survey form ---------- */
 let F = { answers:{}, photos:[] };
-function openForm(){
-  const L = S.current.loc; F = { answers:{}, photos:[] };
-  S.view='form'; setHeader('Report: '+L.name, true);
-  $('#title .back').onclick = () => renderLoc(S.current);
-  const qs = S.questions.map(q => {
+function backToLoc(){ renderLoc(S.current); }
+function questionsHTML(list){
+  return list.map(q => {
     let input;
     if(q.type==='choice') input = `<div class="chips" data-k="${esc(q.key)}">${q.options.map(o=>`<button type="button" class="chip" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
     else if(q.type==='number') input = `<input class="t" inputmode="decimal" data-k="${esc(q.key)}" placeholder="Leave blank if unsure">`;
     else input = `<textarea data-k="${esc(q.key)}" placeholder="Leave blank if unsure"></textarea>`;
     return `<label class="f">${esc(q.label)}</label>${input}`;
   }).join('');
-  $('#main').innerHTML = `
-    <div class="card">
-      <label class="parked"><input type="checkbox" id="parked"><span><b>I'm parked.</b><br><span class="small muted">Only fill this out when the truck is stopped.</span></span></label>
-      <div class="two">
-        <div><label class="f">Your name</label><input class="t" id="driver" value="${esc(store('driver')||'')}"></div>
-        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
-      </div>
-      <p class="small muted" style="margin:14px 0 0">Answer what you know. Skip what you don't. Tap a selected answer again to clear it.</p>
-      ${qs}
-      <label class="f">Anything else drivers should know?</label>
-      <textarea id="notes" placeholder="Gate codes are NOT for this app. Tips, warnings, where to wait…"></textarea>
-      <label class="f">Photos (optional, up to 4)</label>
-      <input type="file" id="pics" accept="image/*" capture="environment" multiple>
-      <div class="thumbs" id="thumbs"></div>
-    </div>`;
+}
+function wireForm(){
   document.querySelectorAll('.chips').forEach(g => g.addEventListener('click', e => {
     const b = e.target.closest('.chip'); if(!b) return;
     const k = g.dataset.k, on = b.classList.contains('on');
@@ -296,6 +329,32 @@ function openForm(){
     $('#thumbs').innerHTML = F.photos.map(p=>`<img src="${p}">`).join('');
     e.target.value='';
   });
+}
+function collectAnswers(){
+  document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const v=el.value.trim(); if(v) F.answers[el.dataset.k]=v; else delete F.answers[el.dataset.k]; });
+}
+const PARKED = `<label class="parked"><input type="checkbox" id="parked"><span><b>I'm parked.</b><br><span class="small muted">Only fill this out when the truck is stopped.</span></span></label>`;
+const PHOTOS = `<label class="f">Photos (optional, up to 4)</label>
+      <input type="file" id="pics" accept="image/*" capture="environment" multiple>
+      <div class="thumbs" id="thumbs"></div>`;
+function openForm(){
+  const L = S.current.loc; F = { answers:{}, photos:[] };
+  S.view='form'; setHeader('Report: '+L.name, 'backToLoc', false);
+  const qs = questionsHTML(S.questions);
+  $('#main').innerHTML = `
+    <div class="card">
+      ${PARKED}
+      <div class="two">
+        <div><label class="f">Your name</label><input class="t" id="driver" value="${esc(store('driver')||'')}"></div>
+        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
+      </div>
+      <p class="small muted" style="margin:14px 0 0">Answer what you know. Skip what you don't. Tap a selected answer again to clear it.</p>
+      ${qs}
+      <label class="f">Anything else drivers should know?</label>
+      <textarea id="notes" placeholder="Gate codes are NOT for this app. Tips, warnings, where to wait…"></textarea>
+      ${PHOTOS}
+    </div>`;
+  wireForm();
   setBar('<button class="btn primary" id="send" onclick="submitForm()">Submit report</button>');
   window.scrollTo(0,0);
 }
@@ -311,7 +370,7 @@ function shrink(file){
 async function submitForm(){
   if(!$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
   const driver = $('#driver').value.trim(); if(!driver){ toast('Add your name'); $('#driver').focus(); return; }
-  document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const v=el.value.trim(); if(v) F.answers[el.dataset.k]=v; });
+  collectAnswers();
   const notes = $('#notes').value.trim();
   if(!Object.keys(F.answers).length && !notes && !F.photos.length){ toast('Nothing to submit yet'); return; }
   store('driver', driver); store('truck', $('#truck').value.trim());
@@ -321,9 +380,49 @@ async function submitForm(){
   try{
     await call('apiSubmitSurvey', payload);
     toast('Report saved. Thanks.');
-    const l = S.locations.find(x=>x.id===payload.locId); if(l) l.n++;
+    const l = listFor(modeOfId(payload.locId)).find(x=>x.id===payload.locId); if(l) l.n++;
     openLoc(payload.locId, true);
   }catch(e){ btn.disabled=false; btn.textContent='Submit report'; toast('Failed: '+(e.message||e)); }
+}
+
+/* ---------- post-trip report ---------- */
+function openPostForm(){
+  F = { answers:{}, photos:[] };
+  S.view='post'; S.mode='post'; S.current=null; setHeader('Post-Trip Report', 'goHome', false);
+  const qs = S.postQuestions.length ? questionsHTML(S.postQuestions)
+    : '<p class="err">Questions did not load. Check your signal and reopen.</p>';
+  $('#main').innerHTML = `
+    <div class="card">
+      ${PARKED}
+      <div class="two">
+        <div><label class="f">Your name <span class="req">*</span></label><input class="t" id="driver" value="${esc(store('driver')||'')}"></div>
+        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
+      </div>
+      <label class="f">Trailer # <span class="req">*</span></label>
+      <input class="t" id="trailer" inputmode="numeric" placeholder="e.g. 077647">
+      ${qs}
+      <label class="f">Anything else?</label>
+      <textarea id="notes" placeholder="Where you dropped it, anything the next driver should know…"></textarea>
+      ${PHOTOS}
+    </div>`;
+  wireForm();
+  setBar('<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>');
+  window.scrollTo(0,0);
+}
+async function submitPostForm(){
+  if(!$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
+  const driver = $('#driver').value.trim(); if(!driver){ toast('Add your name'); $('#driver').focus(); return; }
+  const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
+  collectAnswers();
+  store('driver', driver); store('truck', $('#truck').value.trim());
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+  const payload = { driver, truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
+                    photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
+  try{
+    await call('apiSubmitPostTrip', payload);
+    toast('Post-trip saved. Thanks.');
+    goHome();
+  }catch(e){ btn.disabled=false; btn.textContent='Submit post-trip'; toast('Failed: '+(e.message||e)); }
 }
 
 /* ---------- near me ---------- */
@@ -340,16 +439,25 @@ $('#q').addEventListener('input', () => renderList());
 
 window.addEventListener('popstate', e => {
   const st = e.state || {};
-  if(st.v==='loc' && st.id) openLoc(st.id, true); else renderList();
+  if(st.v==='loc' && st.id) openLoc(st.id, true);
+  else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
+  else if(st.v==='post') openPostForm();
+  else renderHome();
 });
 
 /* ---------- boot ---------- */
 // show last-known list instantly (handy with weak signal), then refresh
 let booted = false;
-function boot(d){ S.locations = d.locations; S.questions = d.questions;
-  if(!booted){ booted = true; history.replaceState(INITIAL_LOC?{v:'loc',id:INITIAL_LOC}:{v:'list'}, '');
-    if(INITIAL_LOC) openLoc(INITIAL_LOC, true); else renderList(); }
-  else if(S.view==='list') renderList(); }
+function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.locations || []; S.shops = d.shops || []; S.questions = d.questions || [];
+  S.postQuestions = d.postQuestions || [];
+  if(!booted){ booted = true;
+    if(INITIAL_LOC){ history.replaceState({v:'loc',id:INITIAL_LOC}, ''); openLoc(INITIAL_LOC, true); }
+    else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
+    else if(INITIAL_MODE==='post'){ history.replaceState({v:'post'}, ''); openPostForm(); }
+    else { history.replaceState({v:'home'}, ''); renderHome(); } }
+  else if(S.view==='list') renderList();
+  else if(S.view==='home') renderHome();
+  else if(S.view==='post' && !hadPostQs && S.postQuestions.length) openPostForm(); }
 try { const c = localStorage.getItem('boot'); if (c) boot(JSON.parse(c)); } catch(e){}
 call('apiGetBootstrap').then(boot).catch(e => {
   if(!booted) $('#main').innerHTML = '<div class="card err">Could not load: '+esc(e.message||e)+'</div>';
