@@ -114,6 +114,8 @@
   .done span.fl{background:#fbe3e1;color:var(--bad)}
   input.big{font-size:22px;font-weight:700;letter-spacing:1px;text-align:center}
 .shopnote{margin-top:12px;padding:10px 12px;border-radius:10px;background:#fff4e0;color:#7a4a00;font-size:14px;font-weight:600;line-height:1.35}
+  a.item.fuel{color:inherit;text-decoration:none}
+  select.t{appearance:auto;background:#fff}
 </style>
 </head>
 <body>
@@ -154,7 +156,7 @@ async function call(fn, arg){
       headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
-    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo'}[fn];
+    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
   }
   if (!r.ok) throw new Error('Network error ' + r.status);
@@ -263,10 +265,61 @@ function renderHome(){
       <div><div class="t1">Deliveries</div><div class="t2">${S.locations.length} customer stops${dn?' · '+dn+' reports':''}</div></div></div>
     <div class="tile" onclick="openMode('shops')"><div class="ic">🔧</div>
       <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
+    <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
+      <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
       <div><div class="t1">Post-Trip Report</div><div class="t2">Trailer check after you drop</div></div></div>
     <button class="mgrlink" onclick="openManager()">Manager tools</button>
   </div>`;
+}
+
+
+/* ---------- approved fuel stops (12/16/26): newest file in the Fuel Lists folder ---------- */
+let FUEL = null;
+try { FUEL = JSON.parse(localStorage.getItem('fuel') || 'null'); } catch(e){}
+const brandOf = n => (String(n).toUpperCase().replace(/\s*#?\s*\d+[A-Z]?\s*$/,'').replace(/\s+/g,' ').trim() || String(n).toUpperCase()).replace(/^FLYNG J$/,'FLYING J');
+function openFuel(noPush){
+  if(!noPush) history.pushState({v:'fuel'}, '', APP_URL + '?m=fuel');
+  S.view='fuel'; S.mode='fuel'; S.current=null; setHeader('Fuel Stops', 'goHome', false); setBar('');
+  renderFuel();
+  call('apiGetFuelStops').then(d => {
+    FUEL = d; try { localStorage.setItem('fuel', JSON.stringify(d)); } catch(e){}
+    if(S.view==='fuel') renderFuel();
+  }).catch(e => { if(!FUEL) $('#main').innerHTML = '<div class="card err">Could not load fuel stops: '+esc(e.message||e)+'</div>'; else toast('Offline. Showing saved fuel list.'); });
+}
+function renderFuel(){
+  if(!FUEL){ $('#main').innerHTML = '<div class="spin">Loading fuel stops…</div>'; return; }
+  const stops = FUEL.stops || [];
+  const states = [...new Set(stops.map(x=>x.st))].sort();
+  let st = store('fuelSt') || '';
+  if (st && states.indexOf(st) < 0) st = '';
+  const inSt = st ? stops.filter(x=>x.st===st) : [];
+  const brands = {}; inSt.forEach(x => { const b = brandOf(x.name); brands[b] = (brands[b]||0)+1; });
+  let br = store('fuelBrand') || '';
+  if (br && !brands[br]) br = '';
+  const list = inSt.filter(x => !br || brandOf(x.name)===br).sort((a,b)=>a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
+  const map = x => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([x.name, x.a1, x.city, x.st, x.zip].join(' '));
+  $('#main').innerHTML = `
+    <div class="card">
+      <div class="muted small" style="margin-bottom:8px">Approved list${FUEL.asOf ? ' · current as of <b>'+esc(FUEL.asOf)+'</b>' : ''}${FUEL.file ? '<br>'+esc(FUEL.file) : ''}</div>
+      <label class="f" style="margin-top:0">State</label>
+      <select class="t" id="fuelSt" onchange="store('fuelSt',this.value);store('fuelBrand','');renderFuel()">
+        <option value="">Pick a state…</option>
+        ${states.map(s=>`<option value="${esc(s)}" ${s===st?'selected':''}>${esc(s)} (${stops.filter(x=>x.st===s).length})</option>`).join('')}
+      </select>
+      ${st ? `<label class="f">Store</label>
+      <select class="t" id="fuelBrand" onchange="store('fuelBrand',this.value);renderFuel()">
+        <option value="">All stores (${inSt.length})</option>
+        ${Object.keys(brands).sort().map(b=>`<option value="${esc(b)}" ${b===br?'selected':''}>${esc(b)} (${brands[b]})</option>`).join('')}
+      </select>` : ''}
+    </div>
+    ${!st ? '<div class="muted" style="text-align:center;padding:16px">Pick a state to see its approved fuel stops.</div>' :
+      '<div class="list">' + (list.map(x => `<a class="item fuel" href="${map(x)}" target="_blank" rel="noopener">
+        <div><div class="nm">${esc(x.name)}</div>
+          ${x.a2 ? `<div class="small"><b>${esc(x.a2)}</b></div>` : ''}
+          <div class="muted small">${esc(x.a1)}, ${esc(x.city)}, ${esc(x.st)} ${esc(x.zip)}</div></div>
+        <div class="right muted small">${x.n ? '#'+esc(x.n) : ''}<br>Map ›</div></a>`).join('') || '<div class="spin">No stops match.</div>') + '</div>'}`;
+  window.scrollTo(0,0);
 }
 
 /* ---------- location detail ---------- */
@@ -611,6 +664,7 @@ window.addEventListener('popstate', e => {
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
   else if(st.v==='post') openPostForm();
   else if(st.v==='mgr') openManager(true);
+  else if(st.v==='fuel') openFuel(true);
   else renderHome();
 });
 
@@ -624,6 +678,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
     else if(INITIAL_MODE==='post'){ history.replaceState({v:'post'}, ''); openPostForm(); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
+    else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
