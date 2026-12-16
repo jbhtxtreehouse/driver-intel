@@ -113,6 +113,7 @@
   .done span{background:#e3f0e5;color:var(--good);font-weight:700;font-size:13px;border-radius:999px;padding:4px 10px}
   .done span.fl{background:#fbe3e1;color:var(--bad)}
   input.big{font-size:22px;font-weight:700;letter-spacing:1px;text-align:center}
+.shopnote{margin-top:12px;padding:10px 12px;border-radius:10px;background:#fff4e0;color:#7a4a00;font-size:14px;font-weight:600;line-height:1.35}
 </style>
 </head>
 <body>
@@ -282,6 +283,7 @@ function renderLoc(d){
   const L = d.loc;
   setHeader(L.name, 'goList', false);
   const shop = L.kind === 'shop';
+  const SHOP_NOTE = `<div class="shopnote">⚠️ Heading to a JB Hunt shop? Contact Operations first and let us know.</div>`;
   const addr = shop ? (L.addr || '') : [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr || L.name);
   const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Shop hours',L.hours],['Exit / directions',L.directions]]
@@ -310,7 +312,7 @@ function renderLoc(d){
     <div class="card intel"><h3>Driver reports · ${d.surveyCount} total${d.lastTs?' · last '+esc(ago(d.lastTs)):''}</h3>${intel}</div>
     ${notes ? `<div class="card"><h3>Driver notes</h3>${notes}</div>` : ''}
     ${d.photos.length ? `<div class="card"><h3>Photos</h3><div class="photos" id="ph">${d.photos.map(p=>`<img data-id="${esc(p.id)}" alt="">`).join('')}</div></div>` : ''}
-    ${roster.length ? `<div class="card"><h3>${rosterTitle}</h3>${roster.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${rowV(r)}</span></div>`).join('')}</div>` : ''}`;
+    ${(roster.length || shop) ? `<div class="card"><h3>${rosterTitle}</h3>${roster.map(r=>`<div class="row"><span class="k">${esc(r[0])}</span><span class="v">${rowV(r)}</span></div>`).join('')}${shop ? SHOP_NOTE : ''}</div>` : ''}`;
   setBar('<button class="btn primary" onclick="openForm()">+ Add a report for this stop</button>');
   document.querySelectorAll('#ph img').forEach(img => call('apiGetPhoto', img.dataset.id).then(src=>img.src=src).catch(()=>img.remove()));
 }
@@ -417,64 +419,60 @@ async function submitForm(){
 }
 
 /* ---------- post-trip report ---------- */
-function openPostForm(){
+function openPostForm(asMgr){
+  // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
+  const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  S.view='post'; S.mode='post'; S.current=null; setHeader('Post-Trip Report', 'goHome', false);
+  S.view='post'; S.mode='post'; S.current=null; setHeader(mgr ? 'Yard Check' : 'Post-Trip Report', asMgr === true ? 'renderMgrMenu' : 'goHome', false);
+  S.postMgr = mgr; S.postFromMenu = asMgr === true;
   const qs = S.postQuestions.length ? questionsHTML(S.postQuestions)
     : '<p class="err">Questions did not load. Check your signal and reopen.</p>';
-  const role = store('ptRole') === 'Manager' ? 'Manager' : 'Driver';
+  const who = mgr
+    ? `<div class="muted small" style="margin-bottom:6px">Logs to Post-Trip Reports with Alpha = MANAGER.</div>
+       <div class="two">
+        <div><label class="f" style="margin-top:0">Your name <span class="req">*</span></label><input class="t" id="driver" autocomplete="off" placeholder="e.g. Chancy Rust" value="${esc(store('mgrName')||'')}"></div>
+        <div style="max-width:120px"><label class="f" style="margin-top:0">Truck #</label><input class="t" id="truck" inputmode="numeric"></div>
+       </div>`
+    : `<div id="parkrow">${PARKED}</div>
+       <div class="two">
+        <div><label class="f">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
+        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
+       </div>`;
   $('#main').innerHTML = `
     <div class="card">
-      <label class="f" style="margin-top:0">Filling this out as</label>
-      <div class="chips" id="role">${['Driver','Manager'].map(r=>`<button type="button" class="chip ${r===role?'on':''}" data-v="${r}">${r}</button>`).join('')}</div>
-      <div id="pinrow" style="display:none"><label class="f">Manager PIN <span class="req">*</span></label>
-        <input class="t" id="ptpin" type="password" inputmode="numeric" autocomplete="off"></div>
-      <div id="parkrow" style="margin-top:14px">${PARKED}</div>
-      <div class="two">
-        <div><label class="f" id="alphalbl">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
-        <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
-      </div>
+      ${who}
       <label class="f">Trailer # <span class="req">*</span></label>
       <input class="t" id="trailer" inputmode="numeric" placeholder="e.g. 077647">
       ${qs}
       <label class="f">Anything else?</label>
-      <textarea id="notes" placeholder="Where you dropped it, anything the next driver should know…"></textarea>
+      <textarea id="notes" placeholder="${mgr ? 'What you found, what needs follow-up…' : 'Where you dropped it, anything the next driver should know…'}"></textarea>
       ${PHOTOS}
     </div>`;
   wireForm();
-  const setRole = r => {
-    store('ptRole', r);
-    $('#role').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.v===r));
-    const mgr = r === 'Manager';
-    $('#pinrow').style.display = (mgr && !store('mgrPin')) ? '' : 'none';
-    $('#parkrow').style.display = mgr ? 'none' : '';
-    $('#alphalbl').innerHTML = (mgr ? 'Manager alpha' : 'Your alpha') + ' <span class="req">*</span>';
-    $('#driver').value = (mgr ? store('mgrAlpha') : store('alpha')) || '';
-  };
-  $('#role').addEventListener('click', e => { const b=e.target.closest('.chip'); if(b) setRole(b.dataset.v); });
-  setRole(role);
-  setBar('<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>');
+  setBar(`<button class="btn primary" id="send" onclick="submitPostForm()">${mgr ? 'Save yard check' : 'Submit post-trip'}</button>`);
   window.scrollTo(0,0);
 }
+function asMgrBack(){ return S.postFromMenu ? true : undefined; }
 async function submitPostForm(){
-  const mgr = store('ptRole') === 'Manager';
-  const pin = mgr ? (store('mgrPin') || $('#ptpin').value.trim()) : '';
-  if(mgr && !pin){ toast('Enter the manager PIN'); $('#ptpin').focus(); return; }
+  const mgr = !!S.postMgr;
+  const pin = mgr ? store('mgrPin') : '';
+  if(mgr && !pin){ toast('Manager tools are locked'); return openManager(true); }
   if(!mgr && !$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
-  const driver = $('#driver').value.trim().toUpperCase(); if(!driver){ toast('Add your alpha'); $('#driver').focus(); return; }
+  const who = mgr ? $('#driver').value.trim() : $('#driver').value.trim().toUpperCase();
+  if(!who){ toast(mgr ? 'Add your name' : 'Add your alpha'); $('#driver').focus(); return; }
   const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
   collectAnswers();
-  store(mgr ? 'mgrAlpha' : 'alpha', driver); store('truck', $('#truck').value.trim());
+  if(mgr) store('mgrName', who); else { store('alpha', who); store('truck', $('#truck').value.trim()); }
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
-  const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver, truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
+  const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver: mgr ? 'MANAGER' : who, manager: mgr ? who : '',
+                    truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
                     photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     await call('apiSubmitPostTrip', payload);
-    if (mgr) store('mgrPin', pin);
-    toast('Post-trip saved. Thanks.');
-    goHome();
-  }catch(e){ btn.disabled=false; btn.textContent='Submit post-trip'; toast('Failed: '+(e.message||e));
-    if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); $('#pinrow').style.display=''; } }
+    if (mgr){ toast('Yard check saved'); openPostForm(asMgrBack()); }
+    else { toast('Post-trip saved. Thanks.'); goHome(); }
+  }catch(e){ btn.disabled=false; btn.textContent = mgr ? 'Save yard check' : 'Submit post-trip'; toast('Failed: '+(e.message||e));
+    if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); openManager(true); } }
 }
 
 
@@ -494,7 +492,7 @@ async function unlock(pin){
   const d = await call('apiManager', {pin});
   Y.pin = pin; Y.qs = d.yardQuestions; Y.locations = d.locations;
   store('mgrPin', pin);
-  Y.manager = store('mgrAlpha') || ''; Y.location = store('ycLoc') || '';
+  Y.manager = store('mgrName') || ''; Y.location = store('ycLoc') || '';
   renderMgrMenu();
 }
 function renderMgrMenu(){
@@ -503,12 +501,12 @@ function renderMgrMenu(){
     <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
       <div><div class="t1">10% Inspection</div><div class="t2">Walk-around, trailer by trailer${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
     <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
-      <div><div class="t1">Yard Check</div><div class="t2">Post-trip items, logged as Manager</div></div></div>
+      <div><div class="t1">Yard Check</div><div class="t2">Post-trip items, logged as MANAGER</div></div></div>
     <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
   </div>`;
 }
 function openTenPct(){ if (Y.manager && Y.location) renderYardTrailer(); else renderYardSetup(); }
-function openYardCheck(){ store('ptRole','Manager'); openPostForm(); setHeader('Yard Check', 'renderMgrMenu', false); }
+function openYardCheck(){ openPostForm(true); }
 function renderPin(err){
   setHeader('Manager tools', 'goHome', false);
   $('#main').innerHTML = `<div class="card">
@@ -530,8 +528,8 @@ function renderYardSetup(){
   setHeader('10% Inspection', 'renderMgrMenu', false);
   $('#main').innerHTML = `<div class="card">
       <h2>Start a 10% inspection</h2><div class="muted small">Set this once. It stays for every trailer you check.</div>
-      <label class="f">Your alpha <span class="req">*</span></label>
-      <input class="t" id="malpha" autocapitalize="characters" autocomplete="off" value="${esc(Y.manager)}" placeholder="e.g. RUSC">
+      <label class="f">Your name <span class="req">*</span></label>
+      <input class="t" id="malpha" autocomplete="off" value="${esc(Y.manager)}" placeholder="e.g. Chancy Rust">
       <label class="f">Where are you? <span class="req">*</span></label>
       <div class="chips" id="locs">${Y.locations.map(l=>`<button type="button" class="chip ${l===Y.location?'on':''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div>
     </div>`;
@@ -540,9 +538,9 @@ function renderYardSetup(){
   setBar('<button class="btn primary" onclick="startYard()">Start checking trailers</button>');
 }
 function startYard(){
-  const a = $('#malpha').value.trim().toUpperCase(); if(!a){ toast('Add your alpha'); return; }
+  const a = $('#malpha').value.trim(); if(!a){ toast('Add your name'); return; }
   if(!Y.location){ toast('Pick where you are'); return; }
-  Y.manager = a; store('mgrAlpha', a); store('ycLoc', Y.location);
+  Y.manager = a; store('mgrName', a); store('ycLoc', Y.location);
   renderYardTrailer();
 }
 function renderYardTrailer(){
@@ -563,6 +561,14 @@ function renderYardTrailer(){
       ${PHOTOS}
     </div>`;
   wireForm();
+  // Start every item on its "good" answer (first option that isn't a flag). Tap another chip to change it.
+  Y.qs.forEach(q => {
+    if (q.type !== 'choice' || q.showIf) return;
+    const good = (q.options || []).find(o => (q.flagIf || []).indexOf(o) < 0); if (!good) return;
+    const c = document.querySelector(`.chips[data-k="${CSS.escape(q.key)}"] .chip[data-v="${CSS.escape(good)}"]`);
+    if (c){ c.classList.add('on'); F.answers[q.key] = good; }
+  });
+  applyShowIf();
   setBar('<button class="btn primary" id="send" onclick="submitYard()">Save &amp; next trailer</button>');
   window.scrollTo(0,0);
   $('#trailer').focus();
@@ -621,7 +627,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
-  else if(S.view==='post' && !hadPostQs && S.postQuestions.length) openPostForm(); }
+  else if(S.view==='post' && !hadPostQs && S.postQuestions.length) openPostForm(S.postFromMenu ? true : undefined); }
 try { const c = localStorage.getItem('boot'); if (c) boot(JSON.parse(c)); } catch(e){}
 call('apiGetBootstrap').then(boot).catch(e => {
   if(!booted) $('#main').innerHTML = '<div class="card err">Could not load: '+esc(e.message||e)+'</div>';
