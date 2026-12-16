@@ -100,6 +100,19 @@
   .home .tile.post{background:var(--ink);color:#fff;border-color:var(--ink)}
   .home .tile.post .t2{color:#c9c6bf}
   .req{color:var(--bad)}
+  /* sections + manager / yard check */
+  .sec{margin:22px -14px 2px;padding:8px 14px;background:#efe9df;color:#5a4a33;font-size:13px;font-weight:800;
+    text-transform:uppercase;letter-spacing:.6px}
+  .chip[data-v="Issue"].on,.chip[data-v="No"].on.flagish{background:var(--bad);border-color:var(--bad)}
+  .chip[data-v="OK"].on{background:var(--good);border-color:var(--good)}
+  .mgrlink{display:block;text-align:center;margin:26px auto 0;color:var(--mute);font-size:14px;background:none;border:0;cursor:pointer;text-decoration:underline}
+  .session{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--ink);color:#fff;border-radius:12px;
+    padding:10px 12px;margin-bottom:10px;font-size:14px}
+  .session button{background:transparent;border:1px solid #fff5;color:#fff;border-radius:8px;padding:5px 10px;font-size:13px;cursor:pointer}
+  .done{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+  .done span{background:#e3f0e5;color:var(--good);font-weight:700;font-size:13px;border-radius:999px;padding:4px 10px}
+  .done span.fl{background:#fbe3e1;color:var(--bad)}
+  input.big{font-size:22px;font-weight:700;letter-spacing:1px;text-align:center}
 </style>
 </head>
 <body>
@@ -134,10 +147,11 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  if (fn === 'apiSubmitSurvey' || fn === 'apiSubmitPostTrip') {
+  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard'};
+  if (POSTS[fn]) {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({action: fn === 'apiSubmitSurvey' ? 'submit' : 'posttrip', payload:arg}) });
+      body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
     const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
@@ -250,6 +264,7 @@ function renderHome(){
       <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
       <div><div class="t1">Post-Trip Report</div><div class="t2">Trailer check after you drop</div></div></div>
+    <button class="mgrlink" onclick="openManager()">Manager tools</button>
   </div>`;
 }
 
@@ -269,7 +284,7 @@ function renderLoc(d){
   const shop = L.kind === 'shop';
   const addr = shop ? (L.addr || '') : [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr || L.name);
-  const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Phone',L.phone],['Hours',L.hours],['Exit / directions',L.directions]]
+  const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Shop hours',L.hours],['Exit / directions',L.directions]]
                        : [['Receiving hours',L.hours],['Delivery days',L.days],['Overnight (roster)',L.overnight]])
     .filter(r=>r[1] && r[1]!=='N/A');
   const rosterTitle = shop ? 'From the JB Hunt shop list' : 'From the customer roster';
@@ -309,13 +324,16 @@ function shareLink(){
 let F = { answers:{}, photos:[] };
 function backToLoc(){ renderLoc(S.current); }
 function questionsHTML(list){
+  let lastSec = '';
   return list.map(q => {
+    const secHTML = (q.section && q.section !== lastSec) ? `<div class="sec">${esc(q.section)}</div>` : '';
+    if (q.section) lastSec = q.section;
     const cond = q.showIf ? ` data-if-k="${esc(q.showIf.key)}" data-if-v="${esc(q.showIf.value)}" style="display:none"` : '';
     let input;
     if(q.type==='choice') input = `<div class="chips" data-k="${esc(q.key)}">${q.options.map(o=>`<button type="button" class="chip" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
     else if(q.type==='number') input = `<input class="t" inputmode="decimal" data-k="${esc(q.key)}" placeholder="Leave blank if unsure">`;
     else input = `<textarea data-k="${esc(q.key)}" placeholder="Leave blank if unsure"></textarea>`;
-    return `<div class="qw" data-q="${esc(q.key)}"${cond}><label class="f">${esc(q.label)}</label>${input}</div>`;
+    return secHTML + `<div class="qw" data-q="${esc(q.key)}"${cond}><label class="f">${esc(q.label)}</label>${input}</div>`;
   }).join('');
 }
 // questions with "Show If" only appear when the matching answer is picked; hiding clears their answer
@@ -404,11 +422,16 @@ function openPostForm(){
   S.view='post'; S.mode='post'; S.current=null; setHeader('Post-Trip Report', 'goHome', false);
   const qs = S.postQuestions.length ? questionsHTML(S.postQuestions)
     : '<p class="err">Questions did not load. Check your signal and reopen.</p>';
+  const role = store('ptRole') === 'Manager' ? 'Manager' : 'Driver';
   $('#main').innerHTML = `
     <div class="card">
-      ${PARKED}
+      <label class="f" style="margin-top:0">Filling this out as</label>
+      <div class="chips" id="role">${['Driver','Manager'].map(r=>`<button type="button" class="chip ${r===role?'on':''}" data-v="${r}">${r}</button>`).join('')}</div>
+      <div id="pinrow" style="display:none"><label class="f">Manager PIN <span class="req">*</span></label>
+        <input class="t" id="ptpin" type="password" inputmode="numeric" autocomplete="off"></div>
+      <div id="parkrow" style="margin-top:14px">${PARKED}</div>
       <div class="two">
-        <div><label class="f">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
+        <div><label class="f" id="alphalbl">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
         <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
       </div>
       <label class="f">Trailer # <span class="req">*</span></label>
@@ -419,23 +442,149 @@ function openPostForm(){
       ${PHOTOS}
     </div>`;
   wireForm();
+  const setRole = r => {
+    store('ptRole', r);
+    $('#role').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.v===r));
+    const mgr = r === 'Manager';
+    $('#pinrow').style.display = (mgr && !store('mgrPin')) ? '' : 'none';
+    $('#parkrow').style.display = mgr ? 'none' : '';
+    $('#alphalbl').innerHTML = (mgr ? 'Manager alpha' : 'Your alpha') + ' <span class="req">*</span>';
+    $('#driver').value = (mgr ? store('mgrAlpha') : store('alpha')) || '';
+  };
+  $('#role').addEventListener('click', e => { const b=e.target.closest('.chip'); if(b) setRole(b.dataset.v); });
+  setRole(role);
   setBar('<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>');
   window.scrollTo(0,0);
 }
 async function submitPostForm(){
-  if(!$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
+  const mgr = store('ptRole') === 'Manager';
+  const pin = mgr ? (store('mgrPin') || $('#ptpin').value.trim()) : '';
+  if(mgr && !pin){ toast('Enter the manager PIN'); $('#ptpin').focus(); return; }
+  if(!mgr && !$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
   const driver = $('#driver').value.trim().toUpperCase(); if(!driver){ toast('Add your alpha'); $('#driver').focus(); return; }
   const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
   collectAnswers();
-  store('alpha', driver); store('truck', $('#truck').value.trim());
+  store(mgr ? 'mgrAlpha' : 'alpha', driver); store('truck', $('#truck').value.trim());
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
-  const payload = { driver, truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
+  const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver, truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
                     photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     await call('apiSubmitPostTrip', payload);
+    if (mgr) store('mgrPin', pin);
     toast('Post-trip saved. Thanks.');
     goHome();
-  }catch(e){ btn.disabled=false; btn.textContent='Submit post-trip'; toast('Failed: '+(e.message||e)); }
+  }catch(e){ btn.disabled=false; btn.textContent='Submit post-trip'; toast('Failed: '+(e.message||e));
+    if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); $('#pinrow').style.display=''; } }
+}
+
+
+/* ---------- manager tools: 10% / yard check ---------- */
+// Y = this phone's yard-check session. PIN is checked by the server on every save.
+let Y = { pin:'', qs:[], locations:[], manager:'', location:'', done:[] };
+try { Y.done = JSON.parse(sessionStorage.getItem('ycDone')||'[]'); } catch(e){}
+async function openManager(noPush){
+  if(!noPush) history.pushState({v:'mgr'}, '', APP_URL + '?m=mgr');
+  S.view='mgr'; S.mode='mgr'; S.current=null; setHeader('Manager tools', 'goHome', false); setBar('');
+  const pin = store('mgrPin');
+  if(!pin) return renderPin();
+  $('#main').innerHTML = '<div class="spin">Unlocking…</div>';
+  try{ await unlock(pin); }catch(e){ store('mgrPin',''); renderPin(e.message); }
+}
+async function unlock(pin){
+  const d = await call('apiManager', {pin});
+  Y.pin = pin; Y.qs = d.yardQuestions; Y.locations = d.locations;
+  store('mgrPin', pin);
+  Y.manager = store('mgrAlpha') || ''; Y.location = store('ycLoc') || '';
+  renderMgrMenu();
+}
+function renderMgrMenu(){
+  S.view='mgr'; setHeader('Manager tools', 'goHome', false); setBar('');
+  $('#main').innerHTML = `<div class="home">
+    <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
+      <div><div class="t1">10% Inspection</div><div class="t2">Walk-around, trailer by trailer${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
+    <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
+      <div><div class="t1">Yard Check</div><div class="t2">Post-trip items, logged as Manager</div></div></div>
+    <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
+  </div>`;
+}
+function openTenPct(){ if (Y.manager && Y.location) renderYardTrailer(); else renderYardSetup(); }
+function openYardCheck(){ store('ptRole','Manager'); openPostForm(); setHeader('Yard Check', 'renderMgrMenu', false); }
+function renderPin(err){
+  setHeader('Manager tools', 'goHome', false);
+  $('#main').innerHTML = `<div class="card">
+      <h2>Managers only</h2><div class="muted small">Enter the manager PIN. This phone remembers it.</div>
+      <input class="t big" id="pin" type="password" inputmode="numeric" autocomplete="off" style="margin-top:14px" placeholder="••••••">
+      ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    </div>`;
+  setBar('<button class="btn primary" id="unl" onclick="tryPin()">Unlock</button>');
+  $('#pin').addEventListener('keydown', e => { if(e.key==='Enter') tryPin(); });
+  $('#pin').focus();
+}
+async function tryPin(){
+  const pin = $('#pin').value.trim(); if(!pin) return;
+  const b = $('#unl'); b.disabled = true; b.textContent = 'Checking…';
+  try{ await unlock(pin); }catch(e){ renderPin(e.message); }
+}
+function lockManager(){ store('mgrPin',''); Y.pin=''; toast('Locked'); goHome(); }
+function renderYardSetup(){
+  setHeader('10% Inspection', 'renderMgrMenu', false);
+  $('#main').innerHTML = `<div class="card">
+      <h2>Start a 10% inspection</h2><div class="muted small">Set this once. It stays for every trailer you check.</div>
+      <label class="f">Your alpha <span class="req">*</span></label>
+      <input class="t" id="malpha" autocapitalize="characters" autocomplete="off" value="${esc(Y.manager)}" placeholder="e.g. RUSC">
+      <label class="f">Where are you? <span class="req">*</span></label>
+      <div class="chips" id="locs">${Y.locations.map(l=>`<button type="button" class="chip ${l===Y.location?'on':''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+    </div>`;
+  $('#locs').addEventListener('click', e => { const b=e.target.closest('.chip'); if(!b) return;
+    $('#locs').querySelectorAll('.chip').forEach(c=>c.classList.remove('on')); b.classList.add('on'); Y.location=b.dataset.v; });
+  setBar('<button class="btn primary" onclick="startYard()">Start checking trailers</button>');
+}
+function startYard(){
+  const a = $('#malpha').value.trim().toUpperCase(); if(!a){ toast('Add your alpha'); return; }
+  if(!Y.location){ toast('Pick where you are'); return; }
+  Y.manager = a; store('mgrAlpha', a); store('ycLoc', Y.location);
+  renderYardTrailer();
+}
+function renderYardTrailer(){
+  F = { answers:{}, photos:[] };
+  setHeader('10% Inspection', 'renderMgrMenu', false);
+  const done = Y.done.length ? `<div class="done">${Y.done.map(d=>`<span class="${d.f?'fl':''}">${esc(d.t)}${d.f?' ⚑':''}</span>`).join('')}</div>` : '';
+  $('#main').innerHTML = `
+    <div class="session"><div><b>${esc(Y.manager)}</b> · ${esc(Y.location)} · ${Y.done.length} checked</div>
+      <button onclick="renderYardSetup()">Change</button></div>
+    ${done}
+    <div class="card">
+      <label class="f" style="margin-top:0">Trailer # <span class="req">*</span></label>
+      <input class="t big" id="trailer" inputmode="numeric" autocomplete="off" placeholder="077647">
+      ${questionsHTML(Y.qs)}
+      <div class="sec">Anything else</div>
+      <label class="f">Notes</label>
+      <textarea id="notes" placeholder="Anything that didn't fit above"></textarea>
+      ${PHOTOS}
+    </div>`;
+  wireForm();
+  setBar('<button class="btn primary" id="send" onclick="submitYard()">Save &amp; next trailer</button>');
+  window.scrollTo(0,0);
+  $('#trailer').focus();
+}
+async function submitYard(){
+  const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
+  collectAnswers();
+  const missing = Y.qs.filter(q => q.type==='choice' && !q.showIf && !F.answers[q.key]);
+  if(missing.length && !confirm(missing.length+' item'+(missing.length>1?'s':'')+' not marked ('+missing.map(q=>q.label).join(', ')+'). Save anyway?')) return;
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Saving…';
+  const payload = { pin:Y.pin, manager:Y.manager, location:Y.location, trailer, answers:F.answers,
+                    notes:$('#notes').value.trim(), photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
+  try{
+    const r = await call('apiSubmitYard', payload);
+    const t = trailer.padStart(6,'0');
+    Y.done.push({t, f:(r.flags||[]).length}); try{ sessionStorage.setItem('ycDone', JSON.stringify(Y.done)); }catch(e){}
+    toast(t + ' saved' + ((r.flags||[]).length ? ' · ' + r.flags.length + ' flagged' : ' · all good'));
+    renderYardTrailer();
+  }catch(e){
+    btn.disabled=false; btn.innerHTML='Save &amp; next trailer'; toast('Failed: '+(e.message||e));
+    if(/PIN/i.test(e.message||'')){ store('mgrPin',''); }
+  }
 }
 
 /* ---------- near me ---------- */
@@ -455,6 +604,7 @@ window.addEventListener('popstate', e => {
   if(st.v==='loc' && st.id) openLoc(st.id, true);
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
   else if(st.v==='post') openPostForm();
+  else if(st.v==='mgr') openManager(true);
   else renderHome();
 });
 
@@ -467,6 +617,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     if(INITIAL_LOC){ history.replaceState({v:'loc',id:INITIAL_LOC}, ''); openLoc(INITIAL_LOC, true); }
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
     else if(INITIAL_MODE==='post'){ history.replaceState({v:'post'}, ''); openPostForm(); }
+    else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
