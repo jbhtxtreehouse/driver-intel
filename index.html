@@ -310,12 +310,23 @@ let F = { answers:{}, photos:[] };
 function backToLoc(){ renderLoc(S.current); }
 function questionsHTML(list){
   return list.map(q => {
+    const cond = q.showIf ? ` data-if-k="${esc(q.showIf.key)}" data-if-v="${esc(q.showIf.value)}" style="display:none"` : '';
     let input;
     if(q.type==='choice') input = `<div class="chips" data-k="${esc(q.key)}">${q.options.map(o=>`<button type="button" class="chip" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
     else if(q.type==='number') input = `<input class="t" inputmode="decimal" data-k="${esc(q.key)}" placeholder="Leave blank if unsure">`;
     else input = `<textarea data-k="${esc(q.key)}" placeholder="Leave blank if unsure"></textarea>`;
-    return `<label class="f">${esc(q.label)}</label>${input}`;
+    return `<div class="qw" data-q="${esc(q.key)}"${cond}><label class="f">${esc(q.label)}</label>${input}</div>`;
   }).join('');
+}
+// questions with "Show If" only appear when the matching answer is picked; hiding clears their answer
+function applyShowIf(){
+  document.querySelectorAll('.qw[data-if-k]').forEach(w => {
+    const show = F.answers[w.dataset.ifK] === w.dataset.ifV;
+    w.style.display = show ? '' : 'none';
+    if(!show){ delete F.answers[w.dataset.q];
+      w.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));
+      w.querySelectorAll('input,textarea').forEach(el=>el.value=''); }
+  });
 }
 function wireForm(){
   document.querySelectorAll('.chips').forEach(g => g.addEventListener('click', e => {
@@ -323,6 +334,7 @@ function wireForm(){
     const k = g.dataset.k, on = b.classList.contains('on');
     g.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));
     if(on) delete F.answers[k]; else { b.classList.add('on'); F.answers[k]=b.dataset.v; }
+    applyShowIf();
   }));
   $('#pics').addEventListener('change', async e => {
     for(const f of [...e.target.files]){ if(F.photos.length>=4) break; F.photos.push(await shrink(f)); }
@@ -331,7 +343,8 @@ function wireForm(){
   });
 }
 function collectAnswers(){
-  document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const v=el.value.trim(); if(v) F.answers[el.dataset.k]=v; else delete F.answers[el.dataset.k]; });
+  document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const w=el.closest('.qw'); if(w && w.style.display==='none') return;
+    const v=el.value.trim(); if(v) F.answers[el.dataset.k]=v; else delete F.answers[el.dataset.k]; });
 }
 const PARKED = `<label class="parked"><input type="checkbox" id="parked"><span><b>I'm parked.</b><br><span class="small muted">Only fill this out when the truck is stopped.</span></span></label>`;
 const PHOTOS = `<label class="f">Photos (optional, up to 4)</label>
@@ -340,7 +353,7 @@ const PHOTOS = `<label class="f">Photos (optional, up to 4)</label>
 function openForm(){
   const L = S.current.loc; F = { answers:{}, photos:[] };
   S.view='form'; setHeader('Report: '+L.name, 'backToLoc', false);
-  const qs = questionsHTML(S.questions);
+  const qs = questionsHTML(S.current.questions || S.questions); // shops get the "Active JBH" set from the server
   $('#main').innerHTML = `
     <div class="card">
       ${PARKED}
@@ -395,7 +408,7 @@ function openPostForm(){
     <div class="card">
       ${PARKED}
       <div class="two">
-        <div><label class="f">Your name <span class="req">*</span></label><input class="t" id="driver" value="${esc(store('driver')||'')}"></div>
+        <div><label class="f">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
         <div style="max-width:120px"><label class="f">Truck #</label><input class="t" id="truck" inputmode="numeric" value="${esc(store('truck')||'')}"></div>
       </div>
       <label class="f">Trailer # <span class="req">*</span></label>
@@ -411,10 +424,10 @@ function openPostForm(){
 }
 async function submitPostForm(){
   if(!$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
-  const driver = $('#driver').value.trim(); if(!driver){ toast('Add your name'); $('#driver').focus(); return; }
+  const driver = $('#driver').value.trim().toUpperCase(); if(!driver){ toast('Add your alpha'); $('#driver').focus(); return; }
   const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
   collectAnswers();
-  store('driver', driver); store('truck', $('#truck').value.trim());
+  store('alpha', driver); store('truck', $('#truck').value.trim());
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   const payload = { driver, truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
                     photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
