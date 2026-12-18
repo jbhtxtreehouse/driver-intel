@@ -141,6 +141,8 @@
   .addbox.dupq{border-color:#e2b54a;background:#fff8e6}
   .linkbtn{display:block;margin:10px auto 0;background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:14px}
   .xbtn{background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer;padding:4px 8px}
+  .iss.cleared{opacity:.65}.iss.cleared .it{text-decoration:line-through}
+  .btn.danger{background:var(--bad);color:#fff}
   .chips.big2 .chip{flex:1;text-align:center;padding:14px;font-size:17px;font-weight:700;border-radius:12px}
 </style>
 </head>
@@ -592,15 +594,17 @@ async function ptLoad(){
   try { P.data = await call(isTruck() ? 'apiGetTruck' : 'apiGetTrailer', tr); if (isTruck()) P.data.trailer = P.data.truck; }
   catch(e){ P.data = { trailer: tr, issues: [], fuel: null, washed: null, offline: true }; toast('Could not load reported issues: ' + (e.message||e)); }
   if (P.tr !== tr) return;
+  if (P.ten) tenDefaults();
   ptRender();
+  if (P.ten) { setBar('<button class="btn primary" id="send" onclick="submitTen()">Save &amp; next</button>'); return; }
   setBar(isTruck() ? `<button class="btn primary" id="send" onclick="submitTruckDefect()">Submit defect report</button>`
     : `<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>`);
 }
 
 function ptIssueHTML(x, canSee){
-  const k = esc(x.key), on = !!P.seen[x.key], open = !!P.open[x.key];
+  const k = esc(x.key), on = !!P.seen[x.key], open = !!P.open[x.key], cl = !!(P.clear && P.clear[x.key]);
   const st = String(x.status||'Open');
-  return `<div class="iss${on?' seen':''}">
+  return `<div class="iss${on?' seen':''}${cl?' cleared':''}">
     <div class="ih" onclick="ptToggle('${k.replace(/'/g,"\\'")}')">
       <div><div class="it">${esc(x.issue)}</div>
         <div class="muted small">${esc(x.side || 'Location not set')}${x.date ? ' · reported ' + esc(x.date) : ''}${x.seen ? ' · last seen ' + esc(x.seen) : ''}</div></div>
@@ -609,22 +613,26 @@ function ptIssueHTML(x, canSee){
     ${open ? `<div class="ib">
       ${x.photos && x.photos.length ? `<div class="photos">${x.photos.map(id=>`<img data-pid="${esc(id)}" alt="">`).join('')}</div>` : '<div class="muted small">No photo on file.</div>'}
       ${x.source ? `<div class="muted small" style="margin-top:6px">Reported by ${esc(x.source)}</div>` : ''}
-      ${canSee ? `<button class="btn ${on?'primary':'ghost'}" style="margin-top:10px;padding:12px" onclick="ptSeen('${k.replace(/'/g,"\\'")}')">${on?'✓ Still there':'Still there'}</button>` : ''}
+      ${canSee ? `<div class="two" style="margin-top:10px"><div><button class="btn ${on?'primary':'ghost'}" style="padding:12px" onclick="ptSeen('${k.replace(/'/g,"\\'")}')">${on?'✓ Still there':'Still there'}</button></div>${P.ten ? `<div><button class="btn ${cl?'danger':'ghost'}" style="padding:12px" onclick="ptClear('${k.replace(/'/g,"\\'")}')">${cl?'✓ Clearing - fixed':'Clear - fixed'}</button></div>` : ''}</div>` : ''}
     </div>` : ''}
   </div>`;
 }
 function ptToggle(k){ P.open[k] = !P.open[k]; if (S.view === 'tlook') tlDraw(); else ptRender(); }
-function ptSeen(k){ if (P.seen[k]) delete P.seen[k]; else P.seen[k] = true; ptRender(); }
+function ptSeen(k){ if (P.seen[k]) delete P.seen[k]; else { P.seen[k] = true; if (P.clear) delete P.clear[k]; } ptRender(); }
+function ptClear(k){ if (P.clear[k]) delete P.clear[k]; else { P.clear[k] = true; delete P.seen[k]; } ptRender(); }
 function ptLoadPhotos(){ document.querySelectorAll('img[data-pid]:not([src])').forEach(img => call('apiGetPhoto', img.dataset.pid).then(s=>img.src=s).catch(()=>img.remove())); }
 
 function ptRender(){
   const d = P.data; if (!d) return;
+  if (document.querySelector('#ptBody [data-k]')) collectAnswers();   // keep typed notes across re-draws
   const issues = d.issues || [];
-  const tabs = isTruck() ? TRUCK_TABS : PT_TABS;
-  const count = t => t === 'Inside' ? ((P.clean && P.washed) ? 0 : 1) : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
+  const tabs = P.ten ? ['Checklist'].concat(isTruck() ? TRUCK_TABS : PT_SIDES) : isTruck() ? TRUCK_TABS : PT_TABS;
+  const count = t => t === 'Checklist' ? tenQs().filter(q => (q.flagIf||[]).indexOf(F.answers[q.key]) >= 0).length : t === 'Inside' ? ((P.clean && P.washed) ? 0 : 1) : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
   const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
   let tabBody = '';
-  if (P.tab === 'Inside') {
+  if (P.tab === 'Checklist') {
+    tabBody = '<div class="muted small">Everything starts on OK. Tap what\'s wrong.</div>' + questionsHTML(tenQs());
+  } else if (P.tab === 'Inside') {
     tabBody = `<label class="f" style="margin-top:4px">Clean? <span class="req">*</span></label>
       <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.clean===v?' on':''}" onclick="ptSet('clean','${v}')">${v}</button>`).join('')}</div>
       <label class="f">Washed? <span class="req">*</span></label>
@@ -639,14 +647,14 @@ function ptRender(){
           <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')
       + (P.adding && P.adding.side === P.tab ? ptAddHTML() : `<button class="btn ghost" style="margin-top:8px" onclick="ptStartAdd()">+ Add New Issue</button>`);
   }
-  const others = isTruck() ? [] : (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
+  const others = (isTruck() || P.ten) ? [] : (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
   $('#ptBody').innerHTML = `
     <div class="card">
       <h3>Open issues on ${isTruck() ? 'truck ' : ''}${esc(d.trailer)}</h3>
       ${d.offline ? '<div class="err small">Could not load reported issues. You can still submit.</div>' : ''}
       ${issues.length ? issues.map(x=>ptIssueHTML(x, true)).join('') : `<div class="muted">Nothing open on this ${isTruck() ? 'truck' : 'trailer'}.</div>`}
     </div>
-    ${isTruck() ? '' : `<div class="card">
+    ${(isTruck() || P.ten) ? '' : `<div class="card">
       <h3>Reefer fuel <span class="req">*</span></h3>
       <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
@@ -669,6 +677,7 @@ function ptRender(){
     applyShowIf();
   }));
   applyShowIf();
+  document.querySelectorAll('#ptBody [data-k]:not(.chips)').forEach(el => { if (F.answers[el.dataset.k]) el.value = F.answers[el.dataset.k]; });
   $('#notes').addEventListener('input', e => P.notes = e.target.value);
   if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
     const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
@@ -882,7 +891,7 @@ function renderMgrMenu(){
   S.view='mgr'; setHeader('Manager tools', 'goHome', false); setBar('');
   $('#main').innerHTML = `<div class="home">
     <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
-      <div><div class="t1">10% Inspection</div><div class="t2">Walk-around, trailer by trailer${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
+      <div><div class="t1">10% Inspection</div><div class="t2">Trailers and trucks · see and clear open issues${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
     <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
       <div><div class="t1">Post-Trip Inspection</div><div class="t2">Same post-trip, logged as MANAGER</div></div></div>
     <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
@@ -926,8 +935,18 @@ function startYard(){
   Y.manager = a; store('mgrName', a); store('ycLoc', Y.location);
   renderYardTrailer();
 }
+function tenQs(){ const k = isTruck() ? 'truck' : 'trailer'; return (Y.qs || []).filter(q => (q.unit || 'trailer') === 'both' || q.unit === k || (!q.unit && k === 'trailer')); }
+function tenDefaults(){
+  // every checklist item starts on its "good" answer (first option that isn't a flag)
+  tenQs().forEach(q => { if (q.type !== 'choice' || q.showIf || F.answers[q.key]) return;
+    const good = (q.options || []).find(o => (q.flagIf || []).indexOf(o) < 0); if (good) F.answers[q.key] = good; });
+}
+// 10% v2 (12/17/26): trailer or truck, open Issue Log items (Still there / Clear - fixed), Checklist tab + side tabs
 function renderYardTrailer(){
   F = { answers:{}, photos:[] };
+  const kind = store('ycKind') === 'truck' ? 'truck' : 'trailer';
+  P = { kind, ten:true, mgr:true, tr:'', data:null, seen:{}, clear:{}, add:[], tab:'Checklist', open:{}, adding:null, clean:'x', washed:'x' };
+  S.view='ten';
   setHeader('10% Inspection', 'renderMgrMenu', false);
   const done = Y.done.length ? `<div class="done">${Y.done.map(d=>`<span class="${d.f?'fl':''}">${esc(d.t)}${d.f?' ⚑':''}</span>`).join('')}</div>` : '';
   $('#main').innerHTML = `
@@ -935,43 +954,41 @@ function renderYardTrailer(){
       <button onclick="renderYardSetup()">Change</button></div>
     ${done}
     <div class="card">
-      <label class="f" style="margin-top:0">Trailer # <span class="req">*</span></label>
-      <input class="t big" id="trailer" inputmode="numeric" autocomplete="off" placeholder="077647">
-      ${questionsHTML(Y.qs)}
-      <div class="sec">Anything else</div>
-      <label class="f">Notes</label>
-      <textarea id="notes" placeholder="Anything that didn't fit above"></textarea>
-      ${PHOTOS}
-    </div>`;
-  wireForm();
-  // Start every item on its "good" answer (first option that isn't a flag). Tap another chip to change it.
-  Y.qs.forEach(q => {
-    if (q.type !== 'choice' || q.showIf) return;
-    const good = (q.options || []).find(o => (q.flagIf || []).indexOf(o) < 0); if (!good) return;
-    const c = document.querySelector(`.chips[data-k="${CSS.escape(q.key)}"] .chip[data-v="${CSS.escape(good)}"]`);
-    if (c){ c.classList.add('on'); F.answers[q.key] = good; }
-  });
-  applyShowIf();
-  setBar('<button class="btn primary" id="send" onclick="submitYard()">Save &amp; next trailer</button>');
+      <div class="chips big2" id="tenKind">${['Trailer','Truck'].map(v=>`<button type="button" class="chip${v.toLowerCase()===kind?' on':''}" data-v="${v.toLowerCase()}">${v}</button>`).join('')}</div>
+      <label class="f">${kind==='truck'?'Truck':'Trailer'} # <span class="req">*</span></label>
+      <div class="two"><div><input class="t big" id="trailer" inputmode="numeric" autocomplete="off" placeholder="${kind==='truck'?'207020':'077647'}"></div>
+        <div style="max-width:110px"><button class="btn ghost" style="padding:13px" onclick="ptLoad()">Look up</button></div></div>
+    </div>
+    <div id="ptBody"><p class="muted small" style="text-align:center">Enter the ${kind} # to start.</p></div>`;
+  $('#tenKind').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b || b.dataset.v===kind) return; store('ycKind', b.dataset.v); renderYardTrailer(); });
+  $('#trailer').addEventListener('input', e => { const d = e.target.value.replace(/\D/g,''); if (d.length >= 5 && d !== P.tr) ptLoad(); });
+  $('#trailer').addEventListener('keydown', e => { if (e.key === 'Enter') ptLoad(); });
+  setBar('');
   window.scrollTo(0,0);
   $('#trailer').focus();
 }
-async function submitYard(){
-  const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
-  collectAnswers();
-  const missing = Y.qs.filter(q => q.type==='choice' && !q.showIf && !F.answers[q.key]);
+async function submitTen(){
+  if(!P.tr || !P.data){ toast('Look up the ' + P.kind + ' first'); return; }
+  if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
+  if (document.querySelector('#ptBody [data-k]')) collectAnswers();
+  const qs = tenQs();
+  const missing = qs.filter(q => q.type==='choice' && !q.showIf && !F.answers[q.key]);
   if(missing.length && !confirm(missing.length+' item'+(missing.length>1?'s':'')+' not marked ('+missing.map(q=>q.label).join(', ')+'). Save anyway?')) return;
+  const nc = Object.keys(P.clear).length;
+  if(nc && !confirm('Clear ' + nc + ' issue' + (nc>1?'s':'') + ' as fixed on the Issue Log?')) return;
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Saving…';
-  const payload = { pin:Y.pin, manager:Y.manager, location:Y.location, trailer, answers:F.answers,
-                    notes:$('#notes').value.trim(), photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
+  const payload = { pin:Y.pin, manager:Y.manager, location:Y.location, kind:P.kind, trailer:P.tr, answers:F.answers,
+    notes:(P.notes||'').trim(), photos:[], seen:Object.keys(P.seen), clear:Object.keys(P.clear),
+    newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
+    lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     const r = await call('apiSubmitYard', payload);
-    const t = trailer.padStart(6,'0');
+    const t = (P.kind==='truck' ? 'T ' : '') + P.tr;
     Y.done.push({t, f:(r.flags||[]).length}); try{ sessionStorage.setItem('ycDone', JSON.stringify(Y.done)); }catch(e){}
-    toast(t + ' saved' + ((r.flags||[]).length ? ' · ' + r.flags.length + ' flagged' : ' · all good'));
+    toast(t + ' saved' + ((r.flags||[]).length ? ' · ' + r.flags.length + ' flagged' : ' · all good') + (r.cleared ? ' · ' + r.cleared + ' cleared' : '') + (r.added ? ' · ' + r.added + ' new' : ''));
     renderYardTrailer();
   }catch(e){
-    btn.disabled=false; btn.innerHTML='Save &amp; next trailer'; toast('Failed: '+(e.message||e));
+    btn.disabled=false; btn.innerHTML='Save &amp; next'; toast('Failed: '+(e.message||e));
     if(/PIN/i.test(e.message||'')){ store('mgrPin',''); }
   }
 }
