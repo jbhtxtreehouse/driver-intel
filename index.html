@@ -513,6 +513,7 @@ const PT_ZONES = {
   'Front':          ['Glad hands / air lines','7-way / pigtail','Nose panel','Lights','Other'],
   'Rear':           ['Left door','Right door','Door handle / lock','Door seals','Bumper','License plate','Lights','Mud flaps','Other'],
   'Reefer Unit':    ['Fuel tank / cap','Display / alarm','Won\'t run','Panel / door','Leak','Other'],
+  'Inside':         ['Floor','Ceiling','Walls / liner','E-track / logistic posts','Bulkhead','Air chute','Lights','Dirty / smell','Other'],   // 12/17/26
 };
 const PT_WORDS = { 'Tires':/tire/i, 'Skirting':/skirt/i, 'Mud flap':/mud ?flap/i, 'Mud flaps':/mud ?flap/i, 'Lights':/light|lamp/i,
   'Landing gear':/landing|drop gear|dolly/i, 'Scrape / dent':/scrap|dent|damage|scratch/i, 'Rivets':/rivet/i,
@@ -520,7 +521,9 @@ const PT_WORDS = { 'Tires':/tire/i, 'Skirting':/skirt/i, 'Mud flap':/mud ?flap/i
   'Nose panel':/nose|front panel/i, 'Left door':/left door|driver.?side door/i, 'Right door':/right door|passenger.?side door/i,
   'Door handle / lock':/handle|lock|latch|cam/i, 'Door seals':/seal/i, 'Bumper':/bumper|icc/i, 'License plate':/plate|registration/i,
   'Fuel tank / cap':/fuel|tank|cap/i, 'Display / alarm':/alarm|code|display|controller/i, 'Won\'t run':/start|run|engine|dead/i,
-  'Panel / door':/panel|door/i, 'Leak':/leak/i };
+  'Panel / door':/panel|door/i, 'Leak':/leak/i,
+  'Floor':/floor/i, 'Ceiling':/ceiling|roof/i, 'Walls / liner':/wall|liner|lining/i, 'E-track / logistic posts':/e.?track|logistic|post/i,
+  'Bulkhead':/bulkhead/i, 'Air chute':/chute|duct/i, 'Dirty / smell':/dirt|smell|odor|clean/i };
 // Report Truck Defect (12/17/26): same flow, truck zones
 const TRUCK_ZONES = {
   'Driver Side':    ['Tires','Mirror','Door','Steps / fairing','Lights','Fuel tank','Other'],
@@ -557,7 +560,7 @@ function openPostForm(asMgr){
   F = { answers:{}, photos:[] };
   P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], tab:'Reefer Unit', open:{}, adding:null };
   S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
-  setHeader('Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
+  setHeader(asMgr === true ? 'Yard Check' : 'Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
   const who = mgr
     ? `<div class="muted small" style="margin-bottom:6px">Logs to Post-Trip Reports with Alpha = MANAGER.</div>
        <div class="two">
@@ -627,21 +630,24 @@ function ptRender(){
   if (document.querySelector('#ptBody [data-k]')) collectAnswers();   // keep typed notes across re-draws
   const issues = d.issues || [];
   const tabs = P.ten ? ['Checklist'].concat(isTruck() ? TRUCK_TABS : PT_SIDES) : isTruck() ? TRUCK_TABS : PT_TABS;
-  const count = t => t === 'Checklist' ? tenQs().filter(q => (q.flagIf||[]).indexOf(F.answers[q.key]) >= 0).length : t === 'Inside' ? ((P.clean && P.washed) ? 0 : 1) : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
+  const count = t => t === 'Checklist' ? tenQs().filter(q => (q.flagIf||[]).indexOf(F.answers[q.key]) >= 0).length : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
+  const needs = t => t === 'Inside' && !P.washed;
   const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
   let tabBody = '';
   if (P.tab === 'Checklist') {
     tabBody = '<div class="muted small">Everything starts on OK. Tap what\'s wrong.</div>' + questionsHTML(tenQs());
   } else if (P.tab === 'Inside') {
-    tabBody = `<label class="f" style="margin-top:4px">Clean? <span class="req">*</span></label>
-      <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.clean===v?' on':''}" onclick="ptSet('clean','${v}')">${v}</button>`).join('')}</div>
-      <label class="f">Washed? <span class="req">*</span></label>
+    tabBody = `<label class="f" style="margin-top:4px">Washed? <span class="req">*</span></label>
       <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.washed===v?' on':''}" onclick="ptSet('washed','${v}')">${v}</button>`).join('')}</div>
-      <div class="muted small" style="margin-top:10px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`;
+      <div class="muted small" style="margin-top:10px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`
+      + ptSideList();
   } else {
+    tabBody = ptSideList();
+  }
+  function ptSideList(){
     const mine = issues.filter(x=>x.side===P.tab);
     const added = P.add.map((a,i)=>({a,i})).filter(o=>o.a.side===P.tab);
-    tabBody = (mine.length ? mine.map(x=>ptIssueHTML(x, true)).join('') : '<div class="muted small" style="padding:6px 0 10px">Nothing reported on this side.</div>')
+    return (P.tab === 'Inside' ? '<label class="f">Inside issues</label>' : '') + (mine.length ? mine.map(x=>ptIssueHTML(x, true)).join('') : '<div class="muted small" style="padding:6px 0 10px">Nothing reported on this side.</div>')
       + added.map(o=>`<div class="iss new"><div class="ih"><div><div class="it">${esc(o.a.zone)}${o.a.text?': '+esc(o.a.text):''}</div>
           <div class="muted small">New${o.a.photo?' · photo attached':''}</div></div>
           <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')
@@ -660,7 +666,7 @@ function ptRender(){
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
     </div>`}
     <div class="card">
-      <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${count(t)?` <span class="tc">${t==='Inside'?'!':count(t)}</span>`:''}</button>`).join('')}</div>
+      <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
     </div>
     ${others.length ? `<div class="card">${questionsHTML(others)}</div>` : ''}
@@ -734,7 +740,7 @@ async function submitPostForm(){
   if(!who){ toast(mgr ? 'Add your name' : 'Add your alpha'); $('#driver').focus(); return; }
   if(!P.tr || !P.data){ toast('Look up the trailer first'); $('#trailer').focus(); return; }
   if(!P.fuel){ toast('Tap the reefer fuel level'); return; }
-  if(!P.clean || !P.washed){ P.tab = 'Inside'; ptRender(); toast('Answer Clean? and Washed? on the Inside tab'); return; }
+  if(!P.washed){ P.tab = 'Inside'; ptRender(); toast('Answer Washed? on the Inside tab'); return; }
   if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
   collectAnswers();
   if(mgr) store('mgrName', who); else { store('alpha', who); store('truck', $('#truck').value.trim()); }
@@ -893,7 +899,7 @@ function renderMgrMenu(){
     <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
       <div><div class="t1">10% Inspection</div><div class="t2">Trailers and trucks · see and clear open issues${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
     <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
-      <div><div class="t1">Post-Trip Inspection</div><div class="t2">Same post-trip, logged as MANAGER</div></div></div>
+      <div><div class="t1">Yard Check</div><div class="t2">Same post-trip, logged as MANAGER</div></div></div>
     <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
   </div>`;
 }
