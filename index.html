@@ -141,6 +141,8 @@
   .addbox.dupq{border-color:#e2b54a;background:#fff8e6}
   .linkbtn{display:block;margin:10px auto 0;background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:14px}
   .xbtn{background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer;padding:4px 8px}
+  .btn.good{background:transparent;border:2px solid var(--ok,#2e7d32);color:var(--ok,#2e7d32)}.btn.good.on{background:var(--ok,#2e7d32);color:#fff}
+  .tab .tg{color:var(--ok,#2e7d32);font-weight:700}
   .iss.cleared{opacity:.65}.iss.cleared .it{text-decoration:line-through}
   .btn.danger{background:var(--bad);color:#fff}
   .chips.big2 .chip{flex:1;text-align:center;padding:14px;font-size:17px;font-weight:700;border-radius:12px}
@@ -546,7 +548,7 @@ function renderPostMenu(noPush){
   S.view='postmenu'; S.mode='post'; S.current=null; setHeader('Trailers', 'goHome', false); setBar('');
   $('#main').innerHTML = `<div class="home">
     <div class="tile post" onclick="openPostForm()"><div class="ic">📋</div>
-      <div><div class="t1">Post-Trip Inspection</div><div class="t2">Trailer check after you drop${store('mgrPin') ? ' · logs as MANAGER on this phone' : ''}</div></div></div>
+      <div><div class="t1">${store('mgrPin') ? 'Yard Check' : 'Post-Trip Inspection'}</div><div class="t2">Trailer check after you drop${store('mgrPin') ? ' · logs as MANAGER on this phone' : ''}</div></div></div>
     <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
       <div><div class="t1">Report Washout</div><div class="t2">Log a washout with the receipt</div></div></div>
     <div class="tile" onclick="openTrailerLookup()"><div class="ic">🔎</div>
@@ -558,9 +560,10 @@ function openPostForm(asMgr){
   // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
   const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], tab:'Reefer Unit', open:{}, adding:null };
+  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], good:{}, tab:'Reefer Unit', open:{}, adding:null };
   S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
-  setHeader(asMgr === true ? 'Yard Check' : 'Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
+  setHeader(mgr ? 'Yard Check' : 'Post-Trip Inspection',   // 12/17/26: managers always see Yard Check
+            asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
   const who = mgr
     ? `<div class="muted small" style="margin-bottom:6px">Logs to Post-Trip Reports with Alpha = MANAGER.</div>
        <div class="two">
@@ -601,7 +604,7 @@ async function ptLoad(){
   ptRender();
   if (P.ten) { setBar('<button class="btn primary" id="send" onclick="submitTen()">Save &amp; next</button>'); return; }
   setBar(isTruck() ? `<button class="btn primary" id="send" onclick="submitTruckDefect()">Submit defect report</button>`
-    : `<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>`);
+    : `<button class="btn primary" id="send" onclick="submitPostForm()">${P.mgr ? 'Submit yard check' : 'Submit post-trip'}</button>`);
 }
 
 function ptIssueHTML(x, canSee){
@@ -632,6 +635,7 @@ function ptRender(){
   const tabs = P.ten ? ['Checklist'].concat(isTruck() ? TRUCK_TABS : PT_SIDES) : isTruck() ? TRUCK_TABS : PT_TABS;
   const count = t => t === 'Checklist' ? tenQs().filter(q => (q.flagIf||[]).indexOf(F.answers[q.key]) >= 0).length : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
   const needs = t => t === 'Inside' && !P.washed;
+  const isGood = t => !!(P.good && P.good[t]) && !count(t);
   const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
   let tabBody = '';
   if (P.tab === 'Checklist') {
@@ -651,7 +655,14 @@ function ptRender(){
       + added.map(o=>`<div class="iss new"><div class="ih"><div><div class="it">${esc(o.a.zone)}${o.a.text?': '+esc(o.a.text):''}</div>
           <div class="muted small">New${o.a.photo?' · photo attached':''}</div></div>
           <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')
-      + (P.adding && P.adding.side === P.tab ? ptAddHTML() : `<button class="btn ghost" style="margin-top:8px" onclick="ptStartAdd()">+ Add New Issue</button>`);
+      + (P.adding && P.adding.side === P.tab ? ptAddHTML() : `<button class="btn ghost" style="margin-top:8px" onclick="ptStartAdd()">+ Add New Issue</button>`)
+      + ptGoodHTML(added.length);
+  }
+  function ptGoodHTML(nAdded){
+    // 12/17/26: drivers can tap Good per side (post-trip only; not trucks / 10%)
+    if (!P.good || isTruck() || P.ten || nAdded || (P.adding && P.adding.side === P.tab)) return '';
+    const on = !!P.good[P.tab];
+    return `<button class="btn ${on?'good on':'good'}" style="margin-top:8px" onclick="ptGood()">${on?'✓ Good':'✓ Good - nothing new'}</button>`;
   }
   const others = (isTruck() || P.ten) ? [] : (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
   $('#ptBody').innerHTML = `
@@ -666,7 +677,7 @@ function ptRender(){
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
     </div>`}
     <div class="card">
-      <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:''}</button>`).join('')}</div>
+      <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:isGood(t)?' <span class="tg">✓</span>':''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
     </div>
     ${others.length ? `<div class="card">${questionsHTML(others)}</div>` : ''}
@@ -688,6 +699,15 @@ function ptRender(){
   if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
     const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
   ptLoadPhotos();
+}
+function ptGood(){
+  const t = P.tab;
+  if (P.good[t]) { delete P.good[t]; ptRender(); return; }
+  P.good[t] = true;
+  const tabs = PT_TABS, i = tabs.indexOf(t);
+  const next = tabs.slice(i + 1).concat(tabs.slice(0, i)).find(x => !P.good[x]);   // hop to the next unchecked side
+  if (next) P.tab = next;
+  ptRender(); window.scrollTo(0, 0);
 }
 function ptSet(k, v){ P[k] = P[k] === v ? '' : v; ptRender(); }
 function ptTab(t){ P.tab = t; if (P.adding && P.adding.side !== t) P.adding = null; ptRender(); }
@@ -728,7 +748,7 @@ function ptDup(c){
 function ptAddDone(){
   const a = P.adding; const t = $('#addTxt'); if (t) a.text = t.value.trim();
   if (a.dup === 'new' && !a.photo){ toast('Add a photo of the new defect'); return; }
-  P.add.push(a); P.adding = null; ptRender();
+  P.add.push(a); if (P.good) delete P.good[a.side]; P.adding = null; ptRender();
 }
 
 async function submitPostForm(){
@@ -747,14 +767,14 @@ async function submitPostForm(){
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver: mgr ? 'MANAGER' : who, manager: mgr ? who : '',
     truck:$('#truck').value.trim(), trailer:P.tr, fuel:P.fuel, clean:P.clean, washed:P.washed,
-    seen:Object.keys(P.seen), newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
+    seen:Object.keys(P.seen), goodSides:Object.keys(P.good||{}).filter(t => !P.add.some(a => a.side === t)), newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
     answers:F.answers, notes:(P.notes||'').trim(), lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     const r = await call('apiSubmitPostTrip2', payload);
     const extra = (r.added ? ' · ' + r.added + ' new issue' + (r.added>1?'s':'') : '') + (r.seen ? ' · ' + r.seen + ' still there' : '');
-    if (mgr){ toast('Post-trip saved' + extra); openPostForm(asMgrBack()); }
+    if (mgr){ toast('Yard check saved' + extra); openPostForm(asMgrBack()); }
     else { toast('Post-trip saved' + extra + '. Thanks.'); renderPostMenu(); }
-  }catch(e){ btn.disabled=false; btn.textContent = 'Submit post-trip'; toast('Failed: '+(e.message||e));
+  }catch(e){ btn.disabled=false; btn.textContent = P.mgr ? 'Submit yard check' : 'Submit post-trip'; toast('Failed: '+(e.message||e));
     if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); openManager(true); } }
 }
 
