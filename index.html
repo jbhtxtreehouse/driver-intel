@@ -116,6 +116,32 @@
 .shopnote{margin-top:12px;padding:10px 12px;border-radius:10px;background:#fff4e0;color:#7a4a00;font-size:14px;font-weight:600;line-height:1.35}
   a.item.fuel{color:inherit;text-decoration:none}
   select.t{appearance:auto;background:#fff}
+  /* post-trip v2 */
+  .iss{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#fff;overflow:hidden}
+  .iss.seen{border-color:var(--good);box-shadow:inset 4px 0 0 var(--good)}
+  .iss.new{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
+  .iss .ih{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;cursor:pointer}
+  .iss .it{font-weight:650}
+  .iss .ib{padding:0 12px 12px}
+  .stb{font-size:12px;font-weight:800;border-radius:999px;padding:4px 9px;white-space:nowrap;background:#efe9df;color:#5a4a33}
+  .stb.st-watching{background:#fff2cc;color:#7f6000}.stb.st-scheduled,.stb.st-planned{background:#dbe7fb;color:#1c4587}
+  .stb.st-inshop{background:#fbe3e1;color:var(--bad)}.stb.st-readyforpu{background:#e3f0e5;color:var(--good)}
+  .gauge{display:flex;gap:4px}
+  .gauge .g{flex:1;border:2px solid var(--line);background:#fff;border-radius:10px;padding:16px 0;font-weight:800;font-size:15px;cursor:pointer}
+  .gauge .g.fill{background:#fde3d3;border-color:#f3b48f}
+  .gauge .g.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .tabs{display:flex;gap:6px;overflow-x:auto;margin:-4px -4px 10px;padding:4px;-webkit-overflow-scrolling:touch}
+  .tab{flex:0 0 auto;border:1px solid var(--line);background:#faf8f4;border-radius:10px;padding:10px 12px;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+  .tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .tab .tc{display:inline-block;min-width:18px;border-radius:9px;background:var(--accent);color:#fff;font-size:11px;padding:1px 5px;margin-left:3px}
+  .zones{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .zb{border:1px solid var(--line);background:#fff;border-radius:12px;padding:16px 8px;font-weight:700;font-size:15px;cursor:pointer}
+  .zb:active{background:var(--ink);color:#fff}
+  .addbox{border:2px dashed var(--line);border-radius:12px;padding:12px;margin-top:8px}
+  .addbox.dupq{border-color:#e2b54a;background:#fff8e6}
+  .linkbtn{display:block;margin:10px auto 0;background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:14px}
+  .xbtn{background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer;padding:4px 8px}
+  .chips.big2 .chip{flex:1;text-align:center;padding:14px;font-size:17px;font-weight:700;border-radius:12px}
 </style>
 </head>
 <body>
@@ -150,13 +176,13 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard'};
+  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout'};
   if (POSTS[fn]) {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
-    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel'}[fn];
+    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetTrailer:'trailer'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
   }
   if (!r.ok) throw new Error('Network error ' + r.status);
@@ -252,7 +278,7 @@ function goList(){ history.pushState({v:'list', m:S.mode}, '', APP_URL + '?m=' +
 function goHome(){ history.pushState({v:'home'}, '', APP_URL); renderHome(); }
 function openMode(m){
   S.mode = m; $('#q').value = '';
-  if (m === 'post'){ history.pushState({v:'post'}, '', APP_URL + '?m=post'); openPostForm(); return; }
+  if (m === 'post'){ renderPostMenu(); return; }
   goList();
 }
 
@@ -268,7 +294,7 @@ function renderHome(){
     <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
       <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
-      <div><div class="t1">Post-Trip Report</div><div class="t2">Trailer check after you drop</div></div></div>
+      <div><div class="t1">Post-Trip &amp; Trailers</div><div class="t2">Inspection · washout · trailer lookup</div></div></div>
     <button class="mgrlink" onclick="openManager()">Manager tools</button>
   </div>`;
 }
@@ -471,15 +497,47 @@ async function submitForm(){
   }catch(e){ btn.disabled=false; btn.textContent='Submit report'; toast('Failed: '+(e.message||e)); }
 }
 
-/* ---------- post-trip report ---------- */
+/* ---------- post-trip v2 (12/17/26): trailer first, open issues, fuel gauge, side tabs, washout, trailer lookup ---------- */
+const PT_SIDES = ['Driver Side','Passenger Side','Front','Rear','Reefer Unit'];
+const PT_TABS = PT_SIDES.concat(['Inside']);
+const PT_FUEL = ['Empty','1/4','1/2','3/4','Full'];
+// big tap buttons per side; words = how older Issue Log rows (no zone) are matched for the duplicate check
+const PT_ZONES = {
+  'Driver Side':    ['Tires','Skirting','Mud flap','Lights','Landing gear','Scrape / dent','Rivets','Stickers / DOT','Other'],
+  'Passenger Side': ['Tires','Skirting','Mud flap','Lights','Landing gear','Scrape / dent','Rivets','Stickers / DOT','Other'],
+  'Front':          ['Glad hands / air lines','7-way / pigtail','Nose panel','Lights','Other'],
+  'Rear':           ['Left door','Right door','Door handle / lock','Door seals','Bumper','License plate','Lights','Mud flaps','Other'],
+  'Reefer Unit':    ['Fuel tank / cap','Display / alarm','Won\'t run','Panel / door','Leak','Other'],
+};
+const PT_WORDS = { 'Tires':/tire/i, 'Skirting':/skirt/i, 'Mud flap':/mud ?flap/i, 'Mud flaps':/mud ?flap/i, 'Lights':/light|lamp/i,
+  'Landing gear':/landing|drop gear|dolly/i, 'Scrape / dent':/scrap|dent|damage|scratch/i, 'Rivets':/rivet/i,
+  'Stickers / DOT':/sticker|decal|dot|40.?ft/i, 'Glad hands / air lines':/glad|air (line|leak)|hose/i, '7-way / pigtail':/7.?way|pigtail|electric/i,
+  'Nose panel':/nose|front panel/i, 'Left door':/left door|driver.?side door/i, 'Right door':/right door|passenger.?side door/i,
+  'Door handle / lock':/handle|lock|latch|cam/i, 'Door seals':/seal/i, 'Bumper':/bumper|icc/i, 'License plate':/plate|registration/i,
+  'Fuel tank / cap':/fuel|tank|cap/i, 'Display / alarm':/alarm|code|display|controller/i, 'Won\'t run':/start|run|engine|dead/i,
+  'Panel / door':/panel|door/i, 'Leak':/leak/i };
+let P = null;
+
+function renderPostMenu(noPush){
+  if(!noPush) history.pushState({v:'postmenu'}, '', APP_URL + '?m=post');
+  S.view='postmenu'; S.mode='post'; S.current=null; setHeader('Trailers', 'goHome', false); setBar('');
+  $('#main').innerHTML = `<div class="home">
+    <div class="tile post" onclick="openPostForm()"><div class="ic">📋</div>
+      <div><div class="t1">${store('mgrPin') ? 'Yard Check' : 'Post-Trip Inspection'}</div><div class="t2">Trailer check after you drop</div></div></div>
+    <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
+      <div><div class="t1">Report Washout</div><div class="t2">Log a washout with the receipt</div></div></div>
+    <div class="tile" onclick="openTrailerLookup()"><div class="ic">🔎</div>
+      <div><div class="t1">Trailer Lookup</div><div class="t2">See what's already reported before you pull it</div></div></div>
+  </div>`;
+}
+
 function openPostForm(asMgr){
   // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
   const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  S.view='post'; S.mode='post'; S.current=null; setHeader(mgr ? 'Yard Check' : 'Post-Trip Report', asMgr === true ? 'renderMgrMenu' : 'goHome', false);
-  S.postMgr = mgr; S.postFromMenu = asMgr === true;
-  const qs = S.postQuestions.length ? questionsHTML(S.postQuestions)
-    : '<p class="err">Questions did not load. Check your signal and reopen.</p>';
+  P = { mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], tab:'Driver Side', open:{}, adding:null };
+  S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
+  setHeader(mgr ? 'Yard Check' : 'Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
   const who = mgr
     ? `<div class="muted small" style="margin-bottom:6px">Logs to Post-Trip Reports with Alpha = MANAGER.</div>
        <div class="two">
@@ -495,37 +553,248 @@ function openPostForm(asMgr){
     <div class="card">
       ${who}
       <label class="f">Trailer # <span class="req">*</span></label>
-      <input class="t" id="trailer" inputmode="numeric" placeholder="e.g. 077647">
-      ${qs}
-      <label class="f">Anything else?</label>
-      <textarea id="notes" placeholder="${mgr ? 'What you found, what needs follow-up…' : 'Where you dropped it, anything the next driver should know…'}"></textarea>
-      ${PHOTOS}
-    </div>`;
-  wireForm();
-  setBar(`<button class="btn primary" id="send" onclick="submitPostForm()">${mgr ? 'Save yard check' : 'Submit post-trip'}</button>`);
+      <div class="two"><div><input class="t big" id="trailer" inputmode="numeric" placeholder="077647" autocomplete="off"></div>
+        <div style="max-width:110px"><button class="btn ghost" style="padding:13px" onclick="ptLoad()">Look up</button></div></div>
+    </div>
+    <div id="ptBody"><p class="muted small" style="text-align:center">Enter the trailer # to start.</p></div>`;
+  $('#trailer').addEventListener('input', e => { const d = e.target.value.replace(/\D/g,''); if (d.length >= 5 && d !== P.tr) ptLoad(); });
+  $('#trailer').addEventListener('keydown', e => { if (e.key === 'Enter') ptLoad(); });
+  setBar('');
   window.scrollTo(0,0);
 }
+function backToPostMenu(){ renderPostMenu(); }
 function asMgrBack(){ return S.postFromMenu ? true : undefined; }
+
+async function ptLoad(){
+  const d = $('#trailer').value.replace(/\D/g,'');
+  if (!d){ toast('Add the trailer #'); return; }
+  const tr = d.slice(-6).padStart(6,'0');
+  P.tr = tr; P.data = null; P.seen = {}; P.add = []; P.open = {}; P.adding = null;
+  $('#ptBody').innerHTML = '<div class="spin">Checking trailer ' + esc(tr) + '…</div>';
+  try { P.data = await call('apiGetTrailer', tr); }
+  catch(e){ P.data = { trailer: tr, issues: [], fuel: null, washed: null, offline: true }; toast('Could not load reported issues: ' + (e.message||e)); }
+  if (P.tr !== tr) return;
+  ptRender();
+  setBar(`<button class="btn primary" id="send" onclick="submitPostForm()">${P.mgr ? 'Save yard check' : 'Submit post-trip'}</button>`);
+}
+
+function ptIssueHTML(x, canSee){
+  const k = esc(x.key), on = !!P.seen[x.key], open = !!P.open[x.key];
+  const st = String(x.status||'Open');
+  return `<div class="iss${on?' seen':''}">
+    <div class="ih" onclick="ptToggle('${k.replace(/'/g,"\\'")}')">
+      <div><div class="it">${esc(x.issue)}</div>
+        <div class="muted small">${esc(x.side || 'Location not set')}${x.date ? ' · reported ' + esc(x.date) : ''}${x.seen ? ' · last seen ' + esc(x.seen) : ''}</div></div>
+      <span class="stb st-${esc(st.toLowerCase().replace(/[^a-z]/g,''))}">${esc(st)}</span>
+    </div>
+    ${open ? `<div class="ib">
+      ${x.photos && x.photos.length ? `<div class="photos">${x.photos.map(id=>`<img data-pid="${esc(id)}" alt="">`).join('')}</div>` : '<div class="muted small">No photo on file.</div>'}
+      ${x.source ? `<div class="muted small" style="margin-top:6px">Reported by ${esc(x.source)}</div>` : ''}
+      ${canSee ? `<button class="btn ${on?'primary':'ghost'}" style="margin-top:10px;padding:12px" onclick="ptSeen('${k.replace(/'/g,"\\'")}')">${on?'✓ Still there':'Still there'}</button>` : ''}
+    </div>` : ''}
+  </div>`;
+}
+function ptToggle(k){ P.open[k] = !P.open[k]; if (S.view === 'tlook') tlDraw(); else ptRender(); }
+function ptSeen(k){ if (P.seen[k]) delete P.seen[k]; else P.seen[k] = true; ptRender(); }
+function ptLoadPhotos(){ document.querySelectorAll('img[data-pid]:not([src])').forEach(img => call('apiGetPhoto', img.dataset.pid).then(s=>img.src=s).catch(()=>img.remove())); }
+
+function ptRender(){
+  const d = P.data; if (!d) return;
+  const issues = d.issues || [];
+  const count = t => t === 'Inside' ? ((P.clean && P.washed) ? 0 : 1) : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
+  const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
+  let tabBody = '';
+  if (P.tab === 'Inside') {
+    tabBody = `<label class="f" style="margin-top:4px">Clean? <span class="req">*</span></label>
+      <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.clean===v?' on':''}" onclick="ptSet('clean','${v}')">${v}</button>`).join('')}</div>
+      <label class="f">Washed? <span class="req">*</span></label>
+      <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.washed===v?' on':''}" onclick="ptSet('washed','${v}')">${v}</button>`).join('')}</div>
+      <div class="muted small" style="margin-top:10px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`;
+  } else {
+    const mine = issues.filter(x=>x.side===P.tab);
+    const added = P.add.map((a,i)=>({a,i})).filter(o=>o.a.side===P.tab);
+    tabBody = (mine.length ? mine.map(x=>ptIssueHTML(x, true)).join('') : '<div class="muted small" style="padding:6px 0 10px">Nothing reported on this side.</div>')
+      + added.map(o=>`<div class="iss new"><div class="ih"><div><div class="it">${esc(o.a.zone)}${o.a.text?': '+esc(o.a.text):''}</div>
+          <div class="muted small">New${o.a.photo?' · photo attached':''}</div></div>
+          <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')
+      + (P.adding && P.adding.side === P.tab ? ptAddHTML() : `<button class="btn ghost" style="margin-top:8px" onclick="ptStartAdd()">+ Add New Issue</button>`);
+  }
+  const others = (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
+  $('#ptBody').innerHTML = `
+    <div class="card">
+      <h3>Open issues on ${esc(d.trailer)}</h3>
+      ${d.offline ? '<div class="err small">Could not load reported issues. You can still submit.</div>' : ''}
+      ${issues.length ? issues.map(x=>ptIssueHTML(x, true)).join('') : '<div class="muted">Nothing open on this trailer.</div>'}
+    </div>
+    <div class="card">
+      <h3>Reefer fuel <span class="req">*</span></h3>
+      <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
+      <div class="muted small" style="margin-top:8px">${lastFuel}</div>
+    </div>
+    <div class="card">
+      <div class="tabs">${PT_TABS.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${count(t)?` <span class="tc">${t==='Inside'?'!':count(t)}</span>`:''}</button>`).join('')}</div>
+      <div class="tabbody">${tabBody}</div>
+    </div>
+    ${others.length ? `<div class="card">${questionsHTML(others)}</div>` : ''}
+    <div class="card">
+      <label class="f" style="margin-top:0">Anything else?</label>
+      <textarea id="notes" placeholder="${P.mgr ? 'What you found, what needs follow-up…' : 'Where you dropped it, anything the next driver should know…'}">${esc(P.notes||'')}</textarea>
+    </div>`;
+  // keep answers on re-render
+  document.querySelectorAll('#ptBody .chips[data-k]').forEach(g => { const v = F.answers[g.dataset.k]; if (v) g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.v===v)); });
+  document.querySelectorAll('#ptBody .chips[data-k]').forEach(g => g.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if(!b) return; const k = g.dataset.k, on = b.classList.contains('on');
+    g.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));
+    if(on) delete F.answers[k]; else { b.classList.add('on'); F.answers[k]=b.dataset.v; }
+    applyShowIf();
+  }));
+  applyShowIf();
+  $('#notes').addEventListener('input', e => P.notes = e.target.value);
+  if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
+    const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
+  ptLoadPhotos();
+}
+function ptSet(k, v){ P[k] = P[k] === v ? '' : v; ptRender(); }
+function ptTab(t){ P.tab = t; if (P.adding && P.adding.side !== t) P.adding = null; ptRender(); }
+function ptRemove(i){ P.add.splice(i,1); ptRender(); }
+function ptStartAdd(){ P.adding = { side: P.tab, zone:'', text:'', photo:'', dupKey:'', dup:'' }; ptRender(); }
+function ptAddHTML(){
+  const a = P.adding;
+  if (!a.zone) return `<div class="addbox"><div class="muted small" style="margin-bottom:8px">Where on the ${esc(a.side.toLowerCase())}?</div>
+      <div class="zones">${PT_ZONES[a.side].map(z=>`<button class="zb" onclick="ptZone('${z.replace(/'/g,"\\'")}')">${esc(z)}</button>`).join('')}</div>
+      <button class="linkbtn" onclick="P.adding=null;ptRender()">Cancel</button></div>`;
+  if (a.dupKey && !a.dup) {
+    const x = (P.data.issues||[]).find(i=>i.key===a.dupKey) || {};
+    return `<div class="addbox dupq"><b>This has already been reported:</b><div style="margin:6px 0 10px">${esc(x.issue||'')}${x.date?' <span class="muted small">('+esc(x.date)+')</span>':''}</div>
+      <div class="two"><div><button class="btn ghost" onclick="ptDup('same')">Same issue</button></div><div><button class="btn primary" onclick="ptDup('new')">New defect</button></div></div>
+      <button class="linkbtn" onclick="P.adding=null;ptRender()">Cancel</button></div>`;
+  }
+  const needPhoto = a.dup === 'new';
+  return `<div class="addbox"><div><b>${esc(a.side)} · ${esc(a.zone)}</b>${needPhoto?' <span class="req small">photo required</span>':''}</div>
+    <textarea id="addTxt" placeholder="What's wrong? (optional)" style="margin-top:8px">${esc(a.text)}</textarea>
+    <label class="btn ghost" style="margin-top:8px;text-align:center">${a.photo?'Retake photo':'📷 Add photo'}<input type="file" id="addPic" accept="image/*" style="display:none"></label>
+    ${a.photo ? `<div class="thumbs"><img src="${a.photo}"></div>` : ''}
+    <div class="two" style="margin-top:8px"><div><button class="btn ghost" onclick="P.adding=null;ptRender()">Cancel</button></div>
+      <div><button class="btn primary" onclick="ptAddDone()">Add issue</button></div></div></div>`;
+}
+function ptZone(z){
+  const a = P.adding; a.zone = z;
+  const re = PT_WORDS[z];
+  const hit = (P.data.issues||[]).find(x => x.side === a.side && (x.zone === a.side + ' - ' + z || (re && re.test(x.issue))));
+  if (hit) a.dupKey = hit.key;
+  ptRender();
+}
+function ptDup(c){
+  const a = P.adding;
+  if (c === 'same'){ P.seen[a.dupKey] = true; P.adding = null; toast('Marked still there'); }
+  else a.dup = 'new';
+  ptRender();
+}
+function ptAddDone(){
+  const a = P.adding; const t = $('#addTxt'); if (t) a.text = t.value.trim();
+  if (a.dup === 'new' && !a.photo){ toast('Add a photo of the new defect'); return; }
+  P.add.push(a); P.adding = null; ptRender();
+}
+
 async function submitPostForm(){
-  const mgr = !!S.postMgr;
+  const mgr = !!P.mgr;
   const pin = mgr ? store('mgrPin') : '';
   if(mgr && !pin){ toast('Manager tools are locked'); return openManager(true); }
-  if(!mgr && !$('#parked').checked){ toast('Check "I\'m parked" first'); return; }
+  if(!mgr && !$('#parked').checked){ toast('Check "I\'m parked" first'); window.scrollTo(0,0); return; }
   const who = mgr ? $('#driver').value.trim() : $('#driver').value.trim().toUpperCase();
   if(!who){ toast(mgr ? 'Add your name' : 'Add your alpha'); $('#driver').focus(); return; }
-  const trailer = $('#trailer').value.replace(/\D/g,''); if(!trailer){ toast('Add the trailer #'); $('#trailer').focus(); return; }
+  if(!P.tr || !P.data){ toast('Look up the trailer first'); $('#trailer').focus(); return; }
+  if(!P.fuel){ toast('Tap the reefer fuel level'); return; }
+  if(!P.clean || !P.washed){ P.tab = 'Inside'; ptRender(); toast('Answer Clean? and Washed? on the Inside tab'); return; }
+  if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
   collectAnswers();
   if(mgr) store('mgrName', who); else { store('alpha', who); store('truck', $('#truck').value.trim()); }
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver: mgr ? 'MANAGER' : who, manager: mgr ? who : '',
-                    truck:$('#truck').value.trim(), trailer, answers:F.answers, notes:$('#notes').value.trim(),
-                    photos:F.photos, lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
+    truck:$('#truck').value.trim(), trailer:P.tr, fuel:P.fuel, clean:P.clean, washed:P.washed,
+    seen:Object.keys(P.seen), newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
+    answers:F.answers, notes:(P.notes||'').trim(), lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
-    await call('apiSubmitPostTrip', payload);
-    if (mgr){ toast('Yard check saved'); openPostForm(asMgrBack()); }
-    else { toast('Post-trip saved. Thanks.'); goHome(); }
+    const r = await call('apiSubmitPostTrip2', payload);
+    const extra = (r.added ? ' · ' + r.added + ' new issue' + (r.added>1?'s':'') : '') + (r.seen ? ' · ' + r.seen + ' still there' : '');
+    if (mgr){ toast('Yard check saved' + extra); openPostForm(asMgrBack()); }
+    else { toast('Post-trip saved' + extra + '. Thanks.'); renderPostMenu(); }
   }catch(e){ btn.disabled=false; btn.textContent = mgr ? 'Save yard check' : 'Submit post-trip'; toast('Failed: '+(e.message||e));
     if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); openManager(true); } }
+}
+
+/* ---------- report washout ---------- */
+let W = null;
+function openWashout(){
+  history.pushState({v:'wash'}, '', APP_URL + '?m=wash');
+  W = { how:'', photo:'' };
+  S.view='wash'; setHeader('Report Washout', 'backToPostMenu', false);
+  const today = new Date().toLocaleDateString('en-US', {month:'numeric', day:'numeric', year:'2-digit'});
+  $('#main').innerHTML = `<div class="card">
+      <div class="two">
+        <div><label class="f" style="margin-top:0">Your alpha <span class="req">*</span></label><input class="t" id="wAlpha" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
+        <div style="max-width:120px"><label class="f" style="margin-top:0">Date</label><input class="t" value="${esc(today)}" disabled></div>
+      </div>
+      <label class="f">Trailer # <span class="req">*</span></label>
+      <input class="t big" id="wTr" inputmode="numeric" placeholder="077647" autocomplete="off">
+      <label class="f">Washout <span class="req">*</span></label>
+      <div class="chips big2" id="wHow">${['Blue Beacon','Personally paid'].map(v=>`<button class="chip" data-v="${v}">${v}</button>`).join('')}</div>
+      <div class="small muted" style="margin-top:6px">Blue Beacon = washout / trailer wash billed to us. Personally paid = you paid and need it back.</div>
+      <div id="wAmtRow" style="display:none"><label class="f">Amount to be reimbursed <span class="req">*</span></label>
+        <input class="t" id="wAmt" inputmode="decimal" placeholder="$0.00"></div>
+      <label class="f">Receipt photo <span class="req">*</span></label>
+      <label class="btn ghost" style="text-align:center">📷 Take or choose receipt photo<input type="file" id="wPic" accept="image/*" style="display:none"></label>
+      <div class="thumbs" id="wThumb"></div>
+    </div>`;
+  $('#wHow').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
+    W.how = b.dataset.v; $('#wHow').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c===b));
+    $('#wAmtRow').style.display = W.how === 'Personally paid' ? '' : 'none'; });
+  $('#wPic').addEventListener('change', async e => { const f = e.target.files[0]; if(!f) return; W.photo = await shrink(f); $('#wThumb').innerHTML = `<img src="${W.photo}">`; });
+  setBar('<button class="btn primary" id="send" onclick="submitWashout()">Submit washout</button>');
+  window.scrollTo(0,0);
+}
+async function submitWashout(){
+  const alpha = $('#wAlpha').value.trim().toUpperCase(); if(!alpha){ toast('Add your alpha'); return; }
+  const tr = $('#wTr').value.replace(/\D/g,''); if(!tr){ toast('Add the trailer #'); return; }
+  if(!W.how){ toast('Pick Blue Beacon or Personally paid'); return; }
+  const amt = $('#wAmt').value.replace(/[$,\s]/g,'');
+  if(W.how === 'Personally paid' && !(Number(amt) > 0)){ toast('Enter the amount to be reimbursed'); return; }
+  if(!W.photo){ toast('Add the receipt photo'); return; }
+  store('alpha', alpha);
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+  try{ await call('apiSubmitWashout', { driver:alpha, trailer:tr, how:W.how, amount:amt, photo:W.photo });
+    toast('Washout logged. Thanks.'); renderPostMenu(); }
+  catch(e){ btn.disabled=false; btn.textContent='Submit washout'; toast('Failed: '+(e.message||e)); }
+}
+
+/* ---------- trailer lookup (read only) ---------- */
+function openTrailerLookup(noPush){
+  if(!noPush) history.pushState({v:'tlook'}, '', APP_URL + '?m=tlook');
+  S.view='tlook'; setHeader('Trailer Lookup', 'backToPostMenu', false); setBar('');
+  $('#main').innerHTML = `<div class="card"><label class="f" style="margin-top:0">Trailer #</label>
+    <div class="two"><div><input class="t big" id="lTr" inputmode="numeric" placeholder="077647" autocomplete="off"></div>
+    <div style="max-width:110px"><button class="btn ghost" style="padding:13px" onclick="tlLoad()">Look up</button></div></div>
+    <div class="muted small" style="margin-top:8px">Shows everything still open on the trailer, so you're not blamed for damage that was already there. Fixed items drop off.</div></div>
+    <div id="lBody"></div>`;
+  $('#lTr').addEventListener('keydown', e => { if (e.key === 'Enter') tlLoad(); });
+}
+async function tlLoad(){
+  const d = $('#lTr').value.replace(/\D/g,''); if(!d){ toast('Add the trailer #'); return; }
+  $('#lBody').innerHTML = '<div class="spin">Checking…</div>';
+  try{
+    const r = await call('apiGetTrailer', d);
+    P = { seen:{}, open:{}, data:r };
+    tlDraw();
+  }catch(e){ $('#lBody').innerHTML = '<div class="card err">Could not load: '+esc(e.message||e)+'</div>'; }
+}
+function tlDraw(){
+  const r = P.data;
+  $('#lBody').innerHTML = `<div class="card"><h3>Open on ${esc(r.trailer)} (${r.issues.length})</h3>
+      ${r.issues.length ? PT_SIDES.concat(['']).map(s => { const l = r.issues.filter(x=>(x.side||'')===s); return l.length ? `<div class="sec" style="margin-top:8px">${esc(s||'Other')}</div>` + l.map(x=>ptIssueHTML(x,false)).join('') : ''; }).join('') : '<div class="muted">Nothing open. Clean record.</div>'}
+    </div>
+    <div class="card"><div class="row"><span class="k">Last reefer fuel</span><span class="v">${r.fuel ? esc(r.fuel.level)+' · '+esc(r.fuel.date) : '—'}</span></div>
+      <div class="row"><span class="k">Last washout</span><span class="v">${r.washed ? esc(r.washed.date)+' · '+esc(r.washed.how) : '—'}</span></div></div>`;
+  ptLoadPhotos();
 }
 
 
@@ -662,7 +931,8 @@ window.addEventListener('popstate', e => {
   const st = e.state || {};
   if(st.v==='loc' && st.id) openLoc(st.id, true);
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
-  else if(st.v==='post') openPostForm();
+  else if(st.v==='post' || st.v==='postmenu' || st.v==='wash') renderPostMenu(true);
+  else if(st.v==='tlook') openTrailerLookup(true);
   else if(st.v==='mgr') openManager(true);
   else if(st.v==='fuel') openFuel(true);
   else renderHome();
@@ -676,13 +946,14 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
   if(!booted){ booted = true;
     if(INITIAL_LOC){ history.replaceState({v:'loc',id:INITIAL_LOC}, ''); openLoc(INITIAL_LOC, true); }
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
-    else if(INITIAL_MODE==='post'){ history.replaceState({v:'post'}, ''); openPostForm(); }
+    else if(INITIAL_MODE==='post' || INITIAL_MODE==='wash'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
+    else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
-  else if(S.view==='post' && !hadPostQs && S.postQuestions.length) openPostForm(S.postFromMenu ? true : undefined); }
+  else if(S.view==='post' && !hadPostQs && S.postQuestions.length && P && P.data) ptRender(); }
 try { const c = localStorage.getItem('boot'); if (c) boot(JSON.parse(c)); } catch(e){}
 call('apiGetBootstrap').then(boot).catch(e => {
   if(!booted) $('#main').innerHTML = '<div class="card err">Could not load: '+esc(e.message||e)+'</div>';
