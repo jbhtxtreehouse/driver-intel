@@ -144,7 +144,7 @@
   .ck{border-top:1px solid #eee;padding:10px 0}.ck.bad{background:#fff5f3;margin:0 -12px;padding:10px 12px}
   .ckh{display:flex;justify-content:space-between;align-items:center;gap:10px}.ckh span{font-weight:600}
   .chips.sm .chip{padding:8px 14px}.ck.bad .ckh .chip.on{background:var(--bad);border-color:var(--bad);color:#fff}
-  .dfix{color:#2e7d32}
+  .dfix{color:#2e7d32}.ck.ok{background:#f2faf3;margin:0 -12px;padding:10px 12px}.ck .chip.on.good{background:#2e7d32;border-color:#2e7d32;color:#fff}
   .btn.good{background:transparent;border:2px solid var(--ok,#2e7d32);color:var(--ok,#2e7d32)}.btn.good.on{background:var(--ok,#2e7d32);color:#fff}
   .tab .tg{color:var(--ok,#2e7d32);font-weight:700}
   .iss.cleared{opacity:.65}.iss.cleared .it{text-decoration:line-through}
@@ -512,17 +512,7 @@ const PT_SIDES = ['Reefer Unit','Driver Side','Passenger Side','Front','Rear']; 
 const TRUCK_TABS = ['Driver Side','Passenger Side','Front','Rear','In Cab'];
 const PT_TABS = PT_SIDES.concat(['Inside']);
 const PT_FUEL = ['Empty','1/4','1/2','3/4','Full'];
-// 12/17/26 post-trip v3: quick walk-around checklist (everything starts OK). Issue -> where (if more than one spot) + what + optional photo.
-const PT_CHECK = [
-  { k:'tires',  label:'Tires',                           zone:'Tires',                  sides:['Driver Side','Passenger Side'] },
-  { k:'lights', label:'Lights',                          zone:'Lights',                 sides:['Driver Side','Passenger Side','Front','Rear'] },
-  { k:'body',   label:'Body / skirting / mud flaps',     zone:'Body / skirting',        sides:['Driver Side','Passenger Side','Front','Rear'] },
-  { k:'gear',   label:'Landing gear',                    zone:'Landing gear',           sides:['Driver Side','Passenger Side'] },
-  { k:'air',    label:'Glad hands / air lines / 7-way',  zone:'Glad hands / air lines', sides:['Front'] },
-  { k:'doors',  label:'Doors / seals / bumper',          zone:'Doors / seals',          sides:['Rear'] },
-  { k:'reefer', label:'Reefer unit',                     zone:'Reefer unit',            sides:['Reefer Unit'] },
-  { k:'inside', label:'Inside (floor, walls, ceiling)',  zone:'Floor / walls / ceiling', sides:['Inside'] },
-];
+// 12/17/26 post-trip v4: every side listed; driver taps Good or Defect on each (Defect -> that side's buttons)
 const PT_SHORT = { 'Driver Side':'Driver', 'Passenger Side':'Passenger', 'Front':'Front', 'Rear':'Rear' };
 // big tap buttons per side; words = how older Issue Log rows (no zone) are matched for the duplicate check
 const PT_ZONES = {
@@ -576,7 +566,7 @@ function openPostForm(asMgr){
   // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
   const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], chk:{}, tab:'Reefer Unit', open:{}, adding:null };
+  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], sides:{}, tab:'Reefer Unit', open:{}, adding:null };
   S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
   setHeader(mgr ? 'Yard Check' : 'Post-Trip Inspection',   // 12/17/26: managers always see Yard Check
             asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
@@ -695,7 +685,7 @@ function ptRender(){
       <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
     </div>`}
-    ${simple ? ptCheckCard(d) : P.ten ? `<div class="card"><h3>Checklist</h3>${tabBody}</div>` : `<div class="card">
+    ${simple ? ptSidesCard(d) : P.ten ? `<div class="card"><h3>Checklist</h3>${tabBody}</div>` : `<div class="card">
       <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:isGood(t)?' <span class="tg">✓</span>':''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
     </div>`}
@@ -717,39 +707,44 @@ function ptRender(){
   $('#notes').addEventListener('input', e => P.notes = e.target.value);
   if (P.ten && !isTruck()) { const w = document.querySelector('#ptBody .qw[data-q="washout"]');
     if (w) w.insertAdjacentHTML('afterend', `<div class="muted small" style="margin:-2px 0 8px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`); }
-  document.querySelectorAll('#ptBody textarea[data-ck]').forEach(t => t.addEventListener('input', e => { const c = P.chk[t.dataset.ck]; if (c) c.text = e.target.value; }));
-  document.querySelectorAll('#ptBody input[data-ckpic]').forEach(f => f.addEventListener('change', async e => { const file = e.target.files[0], c = P.chk[f.dataset.ckpic]; if (file && c){ c.photo = await shrink(file); ptRender(); } }));
   if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
     const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
   ptLoadPhotos();
 }
-function ptCheckCard(d){
-  const rows = PT_CHECK.map(c => {
-    const st = P.chk[c.k];
-    return `<div class="ck${st?' bad':''}">
-      <div class="ckh"><span>${esc(c.label)}</span>
-        <div class="chips sm"><button type="button" class="chip${st?'':' on'}" onclick="ptChk('${c.k}',false)">OK</button><button type="button" class="chip${st?' on':''}" onclick="ptChk('${c.k}',true)">Issue</button></div></div>
-      ${st ? `<div class="ckb">
-        ${c.sides.length > 1 ? `<div class="chips sm" style="margin-bottom:8px">${c.sides.map(sd=>`<button type="button" class="chip${st.side===sd?' on':''}" onclick="ptChkSide('${c.k}','${sd}')">${PT_SHORT[sd]||sd}</button>`).join('')}</div>` : ''}
-        <textarea data-ck="${c.k}" placeholder="What's wrong?">${esc(st.text)}</textarea>
-        <label class="btn ghost" style="margin-top:6px;text-align:center;padding:10px">${st.photo?'Retake photo':'📷 Photo (optional)'}<input type="file" data-ckpic="${c.k}" accept="image/*" style="display:none"></label>
-        ${st.photo ? `<div class="thumbs"><img src="${st.photo}"></div>` : ''}</div>` : ''}
+function ptSidesCard(d){
+  const rows = PT_TABS.map(sd => {
+    const st = P.sides[sd], mine = P.add.map((a,i)=>({a,i})).filter(o=>o.a.side===sd);
+    const q = sd.replace(/'/g,"\\'");
+    return `<div class="ck${st==='bad'?' bad':st==='good'?' ok':''}">
+      <div class="ckh"><span>${esc(sd)}${sd==='Inside' ? ' <small class="muted" style="font-weight:400">(ceiling, walls, etc.)</small>' : ''}</span>
+        <div class="chips sm"><button type="button" class="chip${st==='good'?' on good':''}" onclick="ptSide('${q}','good')">✓ Good</button><button type="button" class="chip${st==='bad'?' on':''}" onclick="ptSide('${q}','bad')">Defect</button></div></div>
+      ${st==='bad' ? `<div class="ckb">
+        ${mine.map(o=>`<div class="iss new"><div class="ih"><div><div class="it">${esc(o.a.zone)}${o.a.text?': '+esc(o.a.text):''}</div>
+          <div class="muted small">New${o.a.photo?' · photo attached':''}</div></div>
+          <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')}
+        ${P.adding && P.adding.side === sd ? ptAddHTML() : `<button class="btn ghost" style="margin-top:6px;padding:10px" onclick="ptStartAdd('${q}')">+ Add ${mine.length?'another ':''}defect</button>`}
+      </div>` : ''}
     </div>`; }).join('');
+  const left = PT_TABS.filter(sd => !P.sides[sd]).length;
   return `<div class="card"><h3>Walk-around</h3>
-    <div class="muted small">Everything starts on OK. Tap what's wrong. Already on the list above? Tap it and hit Still there instead.</div>
+    <div class="muted small">Check each side: tap Good, or Defect to report what's wrong. Already on the list above? Tap it and hit Still there instead.${left ? ` <b>${left} side${left>1?'s':''} left.</b>` : ''}</div>
     ${rows}
     <label class="f">Washed? <span class="req">*</span></label>
     <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.washed===v?' on':''}" onclick="ptSet('washed','${v}')">${v}</button>`).join('')}</div>
     <div class="muted small" style="margin-top:8px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>
   </div>`;
 }
-function ptChk(k, bad){
-  const c = PT_CHECK.find(x => x.k === k);
-  if (!bad) delete P.chk[k];
-  else if (!P.chk[k]) P.chk[k] = { side: c.sides.length === 1 ? c.sides[0] : '', text:'', photo:'' };
+function ptSide(sd, v){
+  if (v === 'good') {
+    if (P.add.some(a => a.side === sd)) { toast('Remove the defects on ' + sd + ' first'); return; }
+    if (P.adding && P.adding.side === sd) P.adding = null;
+    P.sides[sd] = P.sides[sd] === 'good' ? '' : 'good';
+  } else {
+    if (P.sides[sd] === 'bad' && !P.add.some(a => a.side === sd)) { P.sides[sd] = ''; if (P.adding && P.adding.side === sd) P.adding = null; }
+    else { P.sides[sd] = 'bad'; if (!P.add.some(a => a.side === sd)) P.adding = { side: sd, zone:'', text:'', photo:'', dupKey:'', dup:'' }; }
+  }
   ptRender();
 }
-function ptChkSide(k, sd){ if (P.chk[k]) P.chk[k].side = sd; ptRender(); }
 function ptGood(){
   const t = P.tab;
   if (P.good[t]) { delete P.good[t]; ptRender(); return; }
@@ -762,7 +757,7 @@ function ptGood(){
 function ptSet(k, v){ P[k] = P[k] === v ? '' : v; ptRender(); }
 function ptTab(t){ P.tab = t; if (P.adding && P.adding.side !== t) P.adding = null; ptRender(); }
 function ptRemove(i){ P.add.splice(i,1); ptRender(); }
-function ptStartAdd(){ P.adding = { side: P.tab, zone:'', text:'', photo:'', dupKey:'', dup:'' }; ptRender(); }
+function ptStartAdd(sd){ P.adding = { side: sd || P.tab, zone:'', text:'', photo:'', dupKey:'', dup:'' }; ptRender(); }
 function ptAddHTML(){
   const a = P.adding;
   if (!a.zone) return `<div class="addbox"><div class="muted small" style="margin-bottom:8px">Where on the ${esc(a.side.toLowerCase())}?</div>
@@ -811,17 +806,16 @@ async function submitPostForm(){
   if(!P.tr || !P.data){ toast('Look up the trailer first'); $('#trailer').focus(); return; }
   if(!P.fuel){ toast('Tap the reefer fuel level'); return; }
   if(!P.washed){ toast('Answer Washed?'); return; }
-  const bad = PT_CHECK.filter(c => P.chk[c.k]);
-  for (const c of bad){ const st = P.chk[c.k];
-    if (!st.side){ toast(c.label + ': tap which side'); return; }
-    if (!String(st.text||'').trim()){ toast(c.label + ': say what\'s wrong'); return; } }
+  if(P.adding){ toast('Finish or cancel the defect you are adding'); return; }
+  const left = PT_TABS.filter(sd => !P.sides[sd] || (P.sides[sd] === 'bad' && !P.add.some(a => a.side === sd)));
+  if(left.length){ toast('Mark Good or add a defect: ' + left.join(', ')); return; }
   collectAnswers();
   if(mgr) store('mgrName', who); else { store('alpha', who); store('truck', $('#truck').value.trim()); }
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver: mgr ? 'MANAGER' : who, manager: mgr ? who : '',
     truck:$('#truck').value.trim(), trailer:P.tr, fuel:P.fuel, clean:P.clean, washed:P.washed,
-    seen:Object.keys(P.seen), goodSides:PT_TABS.filter(t => !bad.some(c => P.chk[c.k].side === t)),
-    newIssues:bad.map(c=>({side:P.chk[c.k].side, zone:c.zone, text:String(P.chk[c.k].text).trim(), photo:P.chk[c.k].photo})),
+    seen:Object.keys(P.seen), goodSides:PT_TABS.filter(t => P.sides[t] === 'good'),
+    newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
     answers:F.answers, notes:(P.notes||'').trim(), lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     const r = await call('apiSubmitPostTrip2', payload);
