@@ -176,13 +176,13 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout'};
+  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout', apiSubmitTruckDefect:'truckdefect'};
   if (POSTS[fn]) {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
-    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetTrailer:'trailer'}[fn];
+    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetTrailer:'trailer', apiGetTruck:'truck'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
   }
   if (!r.ok) throw new Error('Network error ' + r.status);
@@ -293,6 +293,8 @@ function renderHome(){
       <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
     <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
       <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
+    <div class="tile" onclick="openTruckDefect()"><div class="ic">🚛</div>
+      <div><div class="t1">Report Truck Defect</div><div class="t2">Something wrong with your tractor</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
       <div><div class="t1">Post-Trip &amp; Trailers</div><div class="t2">Inspection · washout · trailer lookup</div></div></div>
     <button class="mgrlink" onclick="openManager()">Manager tools</button>
@@ -498,7 +500,8 @@ async function submitForm(){
 }
 
 /* ---------- post-trip v2 (12/17/26): trailer first, open issues, fuel gauge, side tabs, washout, trailer lookup ---------- */
-const PT_SIDES = ['Driver Side','Passenger Side','Front','Rear','Reefer Unit'];
+const PT_SIDES = ['Reefer Unit','Driver Side','Passenger Side','Front','Rear'];   // 12/17/26: Reefer first
+const TRUCK_TABS = ['Driver Side','Passenger Side','Front','Rear','In Cab'];
 const PT_TABS = PT_SIDES.concat(['Inside']);
 const PT_FUEL = ['Empty','1/4','1/2','3/4','Full'];
 // big tap buttons per side; words = how older Issue Log rows (no zone) are matched for the duplicate check
@@ -516,6 +519,21 @@ const PT_WORDS = { 'Tires':/tire/i, 'Skirting':/skirt/i, 'Mud flap':/mud ?flap/i
   'Door handle / lock':/handle|lock|latch|cam/i, 'Door seals':/seal/i, 'Bumper':/bumper|icc/i, 'License plate':/plate|registration/i,
   'Fuel tank / cap':/fuel|tank|cap/i, 'Display / alarm':/alarm|code|display|controller/i, 'Won\'t run':/start|run|engine|dead/i,
   'Panel / door':/panel|door/i, 'Leak':/leak/i };
+// Report Truck Defect (12/17/26): same flow, truck zones
+const TRUCK_ZONES = {
+  'Driver Side':    ['Tires','Mirror','Door','Steps / fairing','Lights','Fuel tank','Other'],
+  'Passenger Side': ['Tires','Mirror','Door','Steps / fairing','Lights','Fuel tank','Other'],
+  'Front':          ['Check engine / engine','Windshield','Headlights / fog','Bumper / grille guard','Hood','Other'],
+  'Rear':           ['Air lines / glad hands','7-way / pigtail','Fifth wheel','Mud flaps','Lights','Frame','Other'],
+  'In Cab':         ['Bunk heater','Inverter','A/C / heat','Tablet','LYTX','Geotab / 360','Seat','Door / window','Other'],
+};
+Object.assign(PT_WORDS, { 'Mirror':/mirror/i, 'Door':/door/i, 'Steps / fairing':/step|fairing/i, 'Fuel tank':/fuel tank|fuel cap|tank/i,
+  'Check engine / engine':/engine|check eng|cel\b/i, 'Windshield':/windshield|glass/i, 'Headlights / fog':/headlight|fog|high beam/i,
+  'Bumper / grille guard':/bumper|grill|bull ?guard|deer guard/i, 'Hood':/hood/i, 'Air lines / glad hands':/glad|air (line|leak)|hose/i,
+  'Fifth wheel':/fifth|5th/i, 'Frame':/frame/i, 'Bunk heater':/bunk|heater/i, 'Inverter':/inverter/i, 'A/C / heat':/a\/c|\bac\b|heat|cool/i,
+  'Tablet':/tablet/i, 'LYTX':/lytx/i, 'Geotab / 360':/geotab|360|camera|\beld\b/i, 'Seat':/seat/i, 'Door / window':/door|window/i });
+const isTruck = () => !!(P && P.kind === 'truck');
+const zonesFor = side => (isTruck() ? TRUCK_ZONES : PT_ZONES)[side] || ['Other'];
 let P = null;
 
 function renderPostMenu(noPush){
@@ -523,7 +541,7 @@ function renderPostMenu(noPush){
   S.view='postmenu'; S.mode='post'; S.current=null; setHeader('Trailers', 'goHome', false); setBar('');
   $('#main').innerHTML = `<div class="home">
     <div class="tile post" onclick="openPostForm()"><div class="ic">📋</div>
-      <div><div class="t1">${store('mgrPin') ? 'Yard Check' : 'Post-Trip Inspection'}</div><div class="t2">Trailer check after you drop</div></div></div>
+      <div><div class="t1">Post-Trip Inspection</div><div class="t2">Trailer check after you drop${store('mgrPin') ? ' · logs as MANAGER on this phone' : ''}</div></div></div>
     <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
       <div><div class="t1">Report Washout</div><div class="t2">Log a washout with the receipt</div></div></div>
     <div class="tile" onclick="openTrailerLookup()"><div class="ic">🔎</div>
@@ -535,9 +553,9 @@ function openPostForm(asMgr){
   // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
   const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  P = { mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], tab:'Driver Side', open:{}, adding:null };
+  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], tab:'Reefer Unit', open:{}, adding:null };
   S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
-  setHeader(mgr ? 'Yard Check' : 'Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
+  setHeader('Post-Trip Inspection', asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
   const who = mgr
     ? `<div class="muted small" style="margin-bottom:6px">Logs to Post-Trip Reports with Alpha = MANAGER.</div>
        <div class="two">
@@ -571,11 +589,12 @@ async function ptLoad(){
   const tr = d.slice(-6).padStart(6,'0');
   P.tr = tr; P.data = null; P.seen = {}; P.add = []; P.open = {}; P.adding = null;
   $('#ptBody').innerHTML = '<div class="spin">Checking trailer ' + esc(tr) + '…</div>';
-  try { P.data = await call('apiGetTrailer', tr); }
+  try { P.data = await call(isTruck() ? 'apiGetTruck' : 'apiGetTrailer', tr); if (isTruck()) P.data.trailer = P.data.truck; }
   catch(e){ P.data = { trailer: tr, issues: [], fuel: null, washed: null, offline: true }; toast('Could not load reported issues: ' + (e.message||e)); }
   if (P.tr !== tr) return;
   ptRender();
-  setBar(`<button class="btn primary" id="send" onclick="submitPostForm()">${P.mgr ? 'Save yard check' : 'Submit post-trip'}</button>`);
+  setBar(isTruck() ? `<button class="btn primary" id="send" onclick="submitTruckDefect()">Submit defect report</button>`
+    : `<button class="btn primary" id="send" onclick="submitPostForm()">Submit post-trip</button>`);
 }
 
 function ptIssueHTML(x, canSee){
@@ -601,6 +620,7 @@ function ptLoadPhotos(){ document.querySelectorAll('img[data-pid]:not([src])').f
 function ptRender(){
   const d = P.data; if (!d) return;
   const issues = d.issues || [];
+  const tabs = isTruck() ? TRUCK_TABS : PT_TABS;
   const count = t => t === 'Inside' ? ((P.clean && P.washed) ? 0 : 1) : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
   const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
   let tabBody = '';
@@ -619,26 +639,26 @@ function ptRender(){
           <button class="xbtn" onclick="ptRemove(${o.i})">✕</button></div></div>`).join('')
       + (P.adding && P.adding.side === P.tab ? ptAddHTML() : `<button class="btn ghost" style="margin-top:8px" onclick="ptStartAdd()">+ Add New Issue</button>`);
   }
-  const others = (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
+  const others = isTruck() ? [] : (S.postQuestions || []).filter(q => ['reefer_fuel','washout','deficiencies','deficiency_details'].indexOf(q.key) < 0);
   $('#ptBody').innerHTML = `
     <div class="card">
-      <h3>Open issues on ${esc(d.trailer)}</h3>
+      <h3>Open issues on ${isTruck() ? 'truck ' : ''}${esc(d.trailer)}</h3>
       ${d.offline ? '<div class="err small">Could not load reported issues. You can still submit.</div>' : ''}
-      ${issues.length ? issues.map(x=>ptIssueHTML(x, true)).join('') : '<div class="muted">Nothing open on this trailer.</div>'}
+      ${issues.length ? issues.map(x=>ptIssueHTML(x, true)).join('') : `<div class="muted">Nothing open on this ${isTruck() ? 'truck' : 'trailer'}.</div>`}
     </div>
-    <div class="card">
+    ${isTruck() ? '' : `<div class="card">
       <h3>Reefer fuel <span class="req">*</span></h3>
       <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
-    </div>
+    </div>`}
     <div class="card">
-      <div class="tabs">${PT_TABS.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${count(t)?` <span class="tc">${t==='Inside'?'!':count(t)}</span>`:''}</button>`).join('')}</div>
+      <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${count(t)?` <span class="tc">${t==='Inside'?'!':count(t)}</span>`:''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
     </div>
     ${others.length ? `<div class="card">${questionsHTML(others)}</div>` : ''}
     <div class="card">
       <label class="f" style="margin-top:0">Anything else?</label>
-      <textarea id="notes" placeholder="${P.mgr ? 'What you found, what needs follow-up…' : 'Where you dropped it, anything the next driver should know…'}">${esc(P.notes||'')}</textarea>
+      <textarea id="notes" placeholder="${isTruck() ? 'Anything else about the truck…' : P.mgr ? 'What you found, what needs follow-up…' : 'Where you dropped it, anything the next driver should know…'}">${esc(P.notes||'')}</textarea>
     </div>`;
   // keep answers on re-render
   document.querySelectorAll('#ptBody .chips[data-k]').forEach(g => { const v = F.answers[g.dataset.k]; if (v) g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c.dataset.v===v)); });
@@ -661,7 +681,7 @@ function ptStartAdd(){ P.adding = { side: P.tab, zone:'', text:'', photo:'', dup
 function ptAddHTML(){
   const a = P.adding;
   if (!a.zone) return `<div class="addbox"><div class="muted small" style="margin-bottom:8px">Where on the ${esc(a.side.toLowerCase())}?</div>
-      <div class="zones">${PT_ZONES[a.side].map(z=>`<button class="zb" onclick="ptZone('${z.replace(/'/g,"\\'")}')">${esc(z)}</button>`).join('')}</div>
+      <div class="zones">${zonesFor(a.side).map(z=>`<button class="zb" onclick="ptZone('${z.replace(/'/g,"\\'")}')">${esc(z)}</button>`).join('')}</div>
       <button class="linkbtn" onclick="P.adding=null;ptRender()">Cancel</button></div>`;
   if (a.dupKey && !a.dup) {
     const x = (P.data.issues||[]).find(i=>i.key===a.dupKey) || {};
@@ -717,10 +737,46 @@ async function submitPostForm(){
   try{
     const r = await call('apiSubmitPostTrip2', payload);
     const extra = (r.added ? ' · ' + r.added + ' new issue' + (r.added>1?'s':'') : '') + (r.seen ? ' · ' + r.seen + ' still there' : '');
-    if (mgr){ toast('Yard check saved' + extra); openPostForm(asMgrBack()); }
+    if (mgr){ toast('Post-trip saved' + extra); openPostForm(asMgrBack()); }
     else { toast('Post-trip saved' + extra + '. Thanks.'); renderPostMenu(); }
-  }catch(e){ btn.disabled=false; btn.textContent = mgr ? 'Save yard check' : 'Submit post-trip'; toast('Failed: '+(e.message||e));
+  }catch(e){ btn.disabled=false; btn.textContent = 'Submit post-trip'; toast('Failed: '+(e.message||e));
     if(mgr && /PIN/i.test(e.message||'')){ store('mgrPin',''); openManager(true); } }
+}
+
+/* ---------- report truck defect (12/17/26) ---------- */
+function openTruckDefect(noPush){
+  if(!noPush) history.pushState({v:'truck'}, '', APP_URL + '?m=truck');
+  F = { answers:{}, photos:[] };
+  P = { kind:'truck', tr:'', data:null, seen:{}, add:[], tab:'Driver Side', open:{}, adding:null, clean:'x', washed:'x' };
+  S.view='truck'; S.mode='truck'; S.current=null; setHeader('Report Truck Defect', 'goHome', false); setBar('');
+  $('#main').innerHTML = `<div class="card">
+      <div class="two">
+        <div><label class="f" style="margin-top:0">Your alpha <span class="req">*</span></label><input class="t" id="driver" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(store('alpha')||'')}"></div>
+      </div>
+      <label class="f">Truck # <span class="req">*</span></label>
+      <div class="two"><div><input class="t big" id="trailer" inputmode="numeric" placeholder="207020" autocomplete="off" value="${esc(store('truck')||'')}"></div>
+        <div style="max-width:110px"><button class="btn ghost" style="padding:13px" onclick="ptLoad()">Look up</button></div></div>
+      <div class="muted small" style="margin-top:8px">Tap where the problem is, pick what it is. Takes 30 seconds. Trailer problems go on the post-trip.</div>
+    </div>
+    <div id="ptBody"><p class="muted small" style="text-align:center">Enter your truck # to start.</p></div>`;
+  $('#trailer').addEventListener('keydown', e => { if (e.key === 'Enter') ptLoad(); });
+  if ($('#trailer').value.replace(/\D/g,'').length >= 5) ptLoad();
+  window.scrollTo(0,0);
+}
+async function submitTruckDefect(){
+  const who = $('#driver').value.trim().toUpperCase();
+  if(!who){ toast('Add your alpha'); $('#driver').focus(); return; }
+  if(!P.tr || !P.data){ toast('Look up the truck first'); return; }
+  if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
+  if(!P.add.length && !Object.keys(P.seen).length){ toast('Add an issue, or mark one Still there'); return; }
+  store('alpha', who); store('truck', P.tr);
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+  try{
+    const r = await call('apiSubmitTruckDefect', { driver: who, truck: P.tr, seen:Object.keys(P.seen), notes:(P.notes||'').trim(),
+      newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})) });
+    toast('Sent to the shop list' + (r.added ? ' · ' + r.added + ' new' : '') + (r.seen ? ' · ' + r.seen + ' still there' : '') + '. Thanks.');
+    goHome();
+  }catch(e){ btn.disabled=false; btn.textContent='Submit defect report'; toast('Failed: '+(e.message||e)); }
 }
 
 /* ---------- report washout ---------- */
@@ -738,8 +794,10 @@ function openWashout(){
       <label class="f">Trailer # <span class="req">*</span></label>
       <input class="t big" id="wTr" inputmode="numeric" placeholder="077647" autocomplete="off">
       <label class="f">Washout <span class="req">*</span></label>
-      <div class="chips big2" id="wHow">${['Blue Beacon','Personally paid'].map(v=>`<button class="chip" data-v="${v}">${v}</button>`).join('')}</div>
-      <div class="small muted" style="margin-top:6px">Blue Beacon = washout / trailer wash billed to us. Personally paid = you paid and need it back.</div>
+      <div class="chips big2" id="wHow">${['Blue Beacon','Personally paid','Other'].map(v=>`<button class="chip" data-v="${v}">${v}</button>`).join('')}</div>
+      <div class="small muted" style="margin-top:6px">Blue Beacon = washout / trailer wash billed to us. Personally paid = you paid and need it back. Other = anything else (say where).</div>
+      <div id="wOtherRow" style="display:none"><label class="f">Where / how was it washed? <span class="req">*</span></label>
+        <input class="t" id="wOther" placeholder="e.g. customer washed it, TA truck wash"></div>
       <div id="wAmtRow" style="display:none"><label class="f">Amount to be reimbursed <span class="req">*</span></label>
         <input class="t" id="wAmt" inputmode="decimal" placeholder="$0.00"></div>
       <label class="f">Receipt photo <span class="req">*</span></label>
@@ -748,7 +806,8 @@ function openWashout(){
     </div>`;
   $('#wHow').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
     W.how = b.dataset.v; $('#wHow').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c===b));
-    $('#wAmtRow').style.display = W.how === 'Personally paid' ? '' : 'none'; });
+    $('#wAmtRow').style.display = W.how === 'Personally paid' ? '' : 'none';
+    $('#wOtherRow').style.display = W.how === 'Other' ? '' : 'none'; });
   $('#wPic').addEventListener('change', async e => { const f = e.target.files[0]; if(!f) return; W.photo = await shrink(f); $('#wThumb').innerHTML = `<img src="${W.photo}">`; });
   setBar('<button class="btn primary" id="send" onclick="submitWashout()">Submit washout</button>');
   window.scrollTo(0,0);
@@ -756,13 +815,15 @@ function openWashout(){
 async function submitWashout(){
   const alpha = $('#wAlpha').value.trim().toUpperCase(); if(!alpha){ toast('Add your alpha'); return; }
   const tr = $('#wTr').value.replace(/\D/g,''); if(!tr){ toast('Add the trailer #'); return; }
-  if(!W.how){ toast('Pick Blue Beacon or Personally paid'); return; }
+  if(!W.how){ toast('Pick how it was washed out'); return; }
+  const other = W.how === 'Other' ? $('#wOther').value.trim() : '';
+  if(W.how === 'Other' && !other){ toast('Say where / how it was washed'); return; }
   const amt = $('#wAmt').value.replace(/[$,\s]/g,'');
   if(W.how === 'Personally paid' && !(Number(amt) > 0)){ toast('Enter the amount to be reimbursed'); return; }
   if(!W.photo){ toast('Add the receipt photo'); return; }
   store('alpha', alpha);
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
-  try{ await call('apiSubmitWashout', { driver:alpha, trailer:tr, how:W.how, amount:amt, photo:W.photo });
+  try{ await call('apiSubmitWashout', { driver:alpha, trailer:tr, how:W.how, amount:amt, other, photo:W.photo });
     toast('Washout logged. Thanks.'); renderPostMenu(); }
   catch(e){ btn.disabled=false; btn.textContent='Submit washout'; toast('Failed: '+(e.message||e)); }
 }
@@ -823,7 +884,7 @@ function renderMgrMenu(){
     <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
       <div><div class="t1">10% Inspection</div><div class="t2">Walk-around, trailer by trailer${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
     <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
-      <div><div class="t1">Yard Check</div><div class="t2">Post-trip items, logged as MANAGER</div></div></div>
+      <div><div class="t1">Post-Trip Inspection</div><div class="t2">Same post-trip, logged as MANAGER</div></div></div>
     <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
   </div>`;
 }
@@ -933,6 +994,7 @@ window.addEventListener('popstate', e => {
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
   else if(st.v==='post' || st.v==='postmenu' || st.v==='wash') renderPostMenu(true);
   else if(st.v==='tlook') openTrailerLookup(true);
+  else if(st.v==='truck') openTruckDefect(true);
   else if(st.v==='mgr') openManager(true);
   else if(st.v==='fuel') openFuel(true);
   else renderHome();
@@ -948,6 +1010,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
     else if(INITIAL_MODE==='post' || INITIAL_MODE==='wash'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
     else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
+    else if(INITIAL_MODE==='truck'){ history.replaceState({v:'truck'}, ''); openTruckDefect(true); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
