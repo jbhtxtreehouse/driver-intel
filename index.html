@@ -184,7 +184,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  const POSTS = {apiSubmitPod:'pod', apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout', apiSubmitTruckDefect:'truckdefect'};
+  const POSTS = {apiSubmitPod:'pod', apiSubmitLumper:'lumper', apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout', apiSubmitTruckDefect:'truckdefect'};
   if (POSTS[fn]) {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -303,6 +303,8 @@ function renderHome(){
       <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
     <div class="tile" onclick="openPod()"><div class="ic">📄</div>
       <div><div class="t1">Send POD</div><div class="t2">Snap your signed POD · goes straight to the office</div></div></div>
+    <div class="tile" onclick="openLumper()"><div class="ic">🧾</div>
+      <div><div class="t1">Send Lumper Receipt</div><div class="t2">Snap the receipt · goes straight to the office</div></div></div>
     <div class="tile" onclick="openTruckDefect()"><div class="ic">🚛</div>
       <div><div class="t1">Report Truck Defect</div><div class="t2">Something wrong with your tractor</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
@@ -908,39 +910,56 @@ function podShrink(file){   // bigger + sharper than issue photos so the POD sta
     img.src = url;
   });
 }
-function openPod(noPush){
-  if(!noPush) history.pushState({v:'pod'}, '', APP_URL + '?m=pod');
+// 12/18/26: one photo screen for POD and lumper receipts
+const DOCS = {
+  pod:    { v:'pod',    title:'Send POD', fn:'apiSubmitPod', trailer:false, one:'page',
+            take:'Take photo of POD', more:'Add another page', tip:'One photo per page. Lay it flat, good light, whole page in the frame.', done:'POD sent' },
+  lumper: { v:'lumper', title:'Send Lumper Receipt', fn:'apiSubmitLumper', trailer:true, one:'receipt',
+            take:'Take photo of receipt', more:'Add another receipt', tip:'One photo per receipt. Flat, good light, the total and date readable.', done:'Lumper receipt sent' },
+};
+let DOCK = 'pod';
+function openPod(noPush){ openDoc('pod', noPush); }
+function openLumper(noPush){ openDoc('lumper', noPush); }
+function openDoc(kind, noPush){
+  const C = DOCS[kind];
+  if(!noPush) history.pushState({v:C.v}, '', APP_URL + '?m=' + C.v);
+  if (DOCK !== kind) POD = null;
+  DOCK = kind;
   POD = POD && POD.photos.length ? POD : { photos:[] };
-  S.view='pod'; setHeader('Send POD', 'goHome', false);
+  S.view=C.v; setHeader(C.title, 'goHome', false);
+  const n = POD.photos.length, pl = n === 1 ? C.one : C.one + 's';
   $('#main').innerHTML = `<div class="card">
       <div class="two">
         <div><label class="f" style="margin-top:0">Your alpha <span class="req">*</span></label><input class="t" id="pAlpha" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(POD.alpha||store('alpha')||'')}"></div>
         <div><label class="f" style="margin-top:0">Load # or Shipment ID <span class="req">*</span></label><input class="t" id="pLoad" autocapitalize="characters" autocomplete="off" value="${esc(POD.load||'')}"></div>
       </div>
-      <label class="btn primary" style="margin-top:14px;text-align:center">📷 ${POD.photos.length ? 'Add another page' : 'Take photo of POD'}<input type="file" id="pPic" accept="image/*" capture="environment" style="display:none"></label>
+      ${C.trailer ? `<label class="f">Trailer #</label><input class="t" id="pTrailer" inputmode="numeric" autocomplete="off" placeholder="077647" value="${esc(POD.trailer||'')}">` : ''}
+      <label class="btn primary" style="margin-top:14px;text-align:center">📷 ${n ? C.more : C.take}<input type="file" id="pPic" accept="image/*" capture="environment" style="display:none"></label>
       <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="pLib" accept="image/*" multiple style="display:none"></label>
-      ${POD.photos.length ? `<div class="thumbs" style="margin-top:10px">${POD.photos.map((p,i)=>`<span style="position:relative;display:inline-block"><img src="${p}"><button class="xbtn" style="position:absolute;top:-6px;right:-6px" onclick="podRemove(${i})">✕</button></span>`).join('')}</div>
-        <div class="muted small">${POD.photos.length} page${POD.photos.length>1?'s':''} ready. Flat, in the light, whole page in the frame.</div>` : '<div class="muted small" style="margin-top:8px">One photo per page. Lay it flat, good light, whole page in the frame.</div>'}
+      ${n ? `<div class="thumbs" style="margin-top:10px">${POD.photos.map((p,i)=>`<span style="position:relative;display:inline-block"><img src="${p}"><button class="xbtn" style="position:absolute;top:-6px;right:-6px" onclick="podRemove(${i})">✕</button></span>`).join('')}</div>
+        <div class="muted small">${n} ${pl} ready. ${C.tip}</div>` : `<div class="muted small" style="margin-top:8px">${C.tip}</div>`}
     </div>`;
-  $('#pLoad').addEventListener('input', e => POD.load = e.target.value);
-  $('#pAlpha').addEventListener('input', e => POD.alpha = e.target.value);
-  const add = async files => { for (const f of files) { if (POD.photos.length >= 10) { toast('10 pages max'); break; } const d = await podShrink(f); if (d) POD.photos.push(d); } POD.load = $('#pLoad').value; openPod(true); };
+  const keep = () => { POD.load = $('#pLoad').value; POD.alpha = $('#pAlpha').value; if ($('#pTrailer')) POD.trailer = $('#pTrailer').value; };
+  $('#pLoad').addEventListener('input', keep); $('#pAlpha').addEventListener('input', keep); if ($('#pTrailer')) $('#pTrailer').addEventListener('input', keep);
+  const add = async files => { for (const f of files) { if (POD.photos.length >= 10) { toast('10 max'); break; } const d = await podShrink(f); if (d) POD.photos.push(d); } keep(); openDoc(kind, true); };
   $('#pPic').addEventListener('change', e => add([...e.target.files]));
   $('#pLib').addEventListener('change', e => add([...e.target.files]));
-  setBar(POD.photos.length ? `<button class="btn primary" id="send" onclick="submitPod()">Send ${POD.photos.length} page${POD.photos.length>1?'s':''}</button>` : '');
+  setBar(n ? `<button class="btn primary" id="send" onclick="submitPod()">Send ${n} ${pl}</button>` : '');
   window.scrollTo(0,0);
 }
-function podRemove(i){ POD.photos.splice(i,1); POD.load = $('#pLoad').value; openPod(true); }
+function podRemove(i){ POD.photos.splice(i,1); POD.load = $('#pLoad').value; POD.alpha = $('#pAlpha').value; if ($('#pTrailer')) POD.trailer = $('#pTrailer').value; openDoc(DOCK, true); }
 async function submitPod(){
+  const C = DOCS[DOCK];
   const who = $('#pAlpha').value.trim().toUpperCase(), load = $('#pLoad').value.trim();
+  const trailer = $('#pTrailer') ? $('#pTrailer').value.replace(/\D/g,'') : '';
   if(!who){ toast('Add your alpha'); $('#pAlpha').focus(); return; }
   if(!load){ toast('Add the load # or shipment ID'); $('#pLoad').focus(); return; }
   if(!POD.photos.length){ toast('Take a photo first'); return; }
   store('alpha', who);
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   try{
-    const r = await call('apiSubmitPod', { driver: who, load, photos: POD.photos });
-    toast('POD sent · ' + r.saved + ' page' + (r.saved>1?'s':'') + '. Thanks.');
+    const r = await call(C.fn, { driver: who, load, trailer, photos: POD.photos });
+    toast(C.done + ' · ' + r.saved + ' ' + (r.saved > 1 ? C.one + 's' : C.one) + '. Thanks.');
     POD = null; goHome();
   }catch(e){ btn.disabled=false; btn.textContent='Send again'; toast('Failed: '+(e.message||e)); }
 }
@@ -1239,6 +1258,7 @@ window.addEventListener('popstate', e => {
   else if(st.v==='tlook') openTrailerLookup(true);
   else if(st.v==='truck') openTruckDefect(true);
   else if(st.v==='pod') openPod(true);
+  else if(st.v==='lumper') openLumper(true);
   else if(st.v==='mgr') openManager(true);
   else if(st.v==='fuel') openFuel(true);
   else renderHome();
@@ -1256,6 +1276,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
     else if(INITIAL_MODE==='truck'){ history.replaceState({v:'truck'}, ''); openTruckDefect(true); }
     else if(INITIAL_MODE==='pod'){ history.replaceState({v:'pod'}, ''); openPod(true); }
+    else if(INITIAL_MODE==='lumper'){ history.replaceState({v:'lumper'}, ''); openLumper(true); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
