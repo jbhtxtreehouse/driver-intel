@@ -141,6 +141,10 @@
   .addbox.dupq{border-color:#e2b54a;background:#fff8e6}
   .linkbtn{display:block;margin:10px auto 0;background:none;border:0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:14px}
   .xbtn{background:none;border:0;font-size:18px;color:var(--mute);cursor:pointer;padding:4px 8px}
+  .ck{border-top:1px solid #eee;padding:10px 0}.ck.bad{background:#fff5f3;margin:0 -12px;padding:10px 12px}
+  .ckh{display:flex;justify-content:space-between;align-items:center;gap:10px}.ckh span{font-weight:600}
+  .chips.sm .chip{padding:8px 14px}.ck.bad .ckh .chip.on{background:var(--bad);border-color:var(--bad);color:#fff}
+  .dfix{color:#2e7d32}
   .btn.good{background:transparent;border:2px solid var(--ok,#2e7d32);color:var(--ok,#2e7d32)}.btn.good.on{background:var(--ok,#2e7d32);color:#fff}
   .tab .tg{color:var(--ok,#2e7d32);font-weight:700}
   .iss.cleared{opacity:.65}.iss.cleared .it{text-decoration:line-through}
@@ -508,6 +512,18 @@ const PT_SIDES = ['Reefer Unit','Driver Side','Passenger Side','Front','Rear']; 
 const TRUCK_TABS = ['Driver Side','Passenger Side','Front','Rear','In Cab'];
 const PT_TABS = PT_SIDES.concat(['Inside']);
 const PT_FUEL = ['Empty','1/4','1/2','3/4','Full'];
+// 12/17/26 post-trip v3: quick walk-around checklist (everything starts OK). Issue -> where (if more than one spot) + what + optional photo.
+const PT_CHECK = [
+  { k:'tires',  label:'Tires',                           zone:'Tires',                  sides:['Driver Side','Passenger Side'] },
+  { k:'lights', label:'Lights',                          zone:'Lights',                 sides:['Driver Side','Passenger Side','Front','Rear'] },
+  { k:'body',   label:'Body / skirting / mud flaps',     zone:'Body / skirting',        sides:['Driver Side','Passenger Side','Front','Rear'] },
+  { k:'gear',   label:'Landing gear',                    zone:'Landing gear',           sides:['Driver Side','Passenger Side'] },
+  { k:'air',    label:'Glad hands / air lines / 7-way',  zone:'Glad hands / air lines', sides:['Front'] },
+  { k:'doors',  label:'Doors / seals / bumper',          zone:'Doors / seals',          sides:['Rear'] },
+  { k:'reefer', label:'Reefer unit',                     zone:'Reefer unit',            sides:['Reefer Unit'] },
+  { k:'inside', label:'Inside (floor, walls, ceiling)',  zone:'Floor / walls / ceiling', sides:['Inside'] },
+];
+const PT_SHORT = { 'Driver Side':'Driver', 'Passenger Side':'Passenger', 'Front':'Front', 'Rear':'Rear' };
 // big tap buttons per side; words = how older Issue Log rows (no zone) are matched for the duplicate check
 const PT_ZONES = {
   'Driver Side':    ['Tires','Skirting','Mud flap','Lights','Landing gear','Scrape / dent','Rivets','Stickers / DOT','Other'],
@@ -547,8 +563,8 @@ function renderPostMenu(noPush){
   if(!noPush) history.pushState({v:'postmenu'}, '', APP_URL + '?m=post');
   S.view='postmenu'; S.mode='post'; S.current=null; setHeader('Trailers', 'goHome', false); setBar('');
   $('#main').innerHTML = `<div class="home">
-    <div class="tile post" onclick="openPostForm()"><div class="ic">📋</div>
-      <div><div class="t1">${store('mgrPin') ? 'Yard Check' : 'Post-Trip Inspection'}</div><div class="t2">Trailer check after you drop${store('mgrPin') ? ' · logs as MANAGER on this phone' : ''}</div></div></div>
+    <div class="tile post" onclick="openPostForm(false)"><div class="ic">📋</div>
+      <div><div class="t1">Post-Trip Inspection</div><div class="t2">Trailer check after you drop</div></div></div>
     <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
       <div><div class="t1">Report Washout</div><div class="t2">Log a washout with the receipt</div></div></div>
     <div class="tile" onclick="openTrailerLookup()"><div class="ic">🔎</div>
@@ -560,7 +576,7 @@ function openPostForm(asMgr){
   // Manager mode: opened from Manager tools, or any time this phone has the manager PIN saved.
   const mgr = asMgr === true || (asMgr !== false && !!store('mgrPin'));
   F = { answers:{}, photos:[] };
-  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], good:{}, tab:'Reefer Unit', open:{}, adding:null };
+  P = { kind:'trailer', mgr, fromMenu: asMgr === true, tr:'', data:null, fuel:'', clean:'', washed:'', seen:{}, add:[], chk:{}, tab:'Reefer Unit', open:{}, adding:null };
   S.view='post'; S.mode='post'; S.current=null; S.postMgr = mgr; S.postFromMenu = asMgr === true;
   setHeader(mgr ? 'Yard Check' : 'Post-Trip Inspection',   // 12/17/26: managers always see Yard Check
             asMgr === true ? 'renderMgrMenu' : 'backToPostMenu', false);
@@ -608,23 +624,25 @@ async function ptLoad(){
 }
 
 function ptIssueHTML(x, canSee){
-  const k = esc(x.key), on = !!P.seen[x.key], open = !!P.open[x.key], cl = !!(P.clear && P.clear[x.key]);
+  const k = esc(x.key), on = !!P.seen[x.key], open = !!P.open[x.key], cl = !!(P.clear && P.clear[x.key]), fx = !!(P.fixed && P.fixed[x.key]);
+  const dfix = /^Driver says fixed/i.test(x.seen || '');
   const st = String(x.status||'Open');
-  return `<div class="iss${on?' seen':''}${cl?' cleared':''}">
+  return `<div class="iss${on?' seen':''}${cl||fx?' cleared':''}">
     <div class="ih" onclick="ptToggle('${k.replace(/'/g,"\\'")}')">
       <div><div class="it">${esc(x.issue)}</div>
-        <div class="muted small">${esc(x.side || 'Location not set')}${x.date ? ' · reported ' + esc(x.date) : ''}${x.seen ? ' · last seen ' + esc(x.seen) : ''}</div></div>
+        <div class="muted small">${esc(x.side || 'Location not set')}${x.date ? ' · reported ' + esc(x.date) : ''}${dfix ? ' · <b class="dfix">' + esc(x.seen) + '</b>' : x.seen ? ' · last seen ' + esc(x.seen) : ''}</div></div>
       <span class="stb st-${esc(st.toLowerCase().replace(/[^a-z]/g,''))}">${esc(st)}</span>
     </div>
     ${open ? `<div class="ib">
       ${x.photos && x.photos.length ? `<div class="photos">${x.photos.map(id=>`<img data-pid="${esc(id)}" alt="">`).join('')}</div>` : '<div class="muted small">No photo on file.</div>'}
       ${x.source ? `<div class="muted small" style="margin-top:6px">Reported by ${esc(x.source)}</div>` : ''}
-      ${canSee ? `<div class="two" style="margin-top:10px"><div><button class="btn ${on?'primary':'ghost'}" style="padding:12px" onclick="ptSeen('${k.replace(/'/g,"\\'")}')">${on?'✓ Still there':'Still there'}</button></div>${P.ten ? `<div><button class="btn ${cl?'danger':'ghost'}" style="padding:12px" onclick="ptClear('${k.replace(/'/g,"\\'")}')">${cl?'✓ Clearing - fixed':'Clear - fixed'}</button></div>` : ''}</div>` : ''}
+      ${canSee ? `<div class="two" style="margin-top:10px"><div><button class="btn ${on?'primary':'ghost'}" style="padding:12px" onclick="ptSeen('${k.replace(/'/g,"\\'")}')">${on?'✓ Still there':'Still there'}</button></div>${P.ten ? `<div><button class="btn ${cl?'danger':'ghost'}" style="padding:12px" onclick="ptClear('${k.replace(/'/g,"\\'")}')">${cl?'✓ Clearing - fixed':'Clear - fixed'}</button></div>` : P.fixed ? `<div><button class="btn ${fx?'good on':'ghost'}" style="padding:12px" onclick="ptFixed('${k.replace(/'/g,"\\'")}')">${fx?'✓ Already fixed':'Already fixed'}</button></div>` : ''}</div>` : ''}
     </div>` : ''}
   </div>`;
 }
 function ptToggle(k){ P.open[k] = !P.open[k]; if (S.view === 'tlook') tlDraw(); else ptRender(); }
-function ptSeen(k){ if (P.seen[k]) delete P.seen[k]; else { P.seen[k] = true; if (P.clear) delete P.clear[k]; } ptRender(); }
+function ptSeen(k){ if (P.seen[k]) delete P.seen[k]; else { P.seen[k] = true; if (P.clear) delete P.clear[k]; if (P.fixed) delete P.fixed[k]; } ptRender(); }
+function ptFixed(k){ if (P.fixed[k]) delete P.fixed[k]; else { P.fixed[k] = true; delete P.seen[k]; } ptRender(); }
 function ptClear(k){ if (P.clear[k]) delete P.clear[k]; else { P.clear[k] = true; delete P.seen[k]; } ptRender(); }
 function ptLoadPhotos(){ document.querySelectorAll('img[data-pid]:not([src])').forEach(img => call('apiGetPhoto', img.dataset.pid).then(s=>img.src=s).catch(()=>img.remove())); }
 
@@ -632,14 +650,15 @@ function ptRender(){
   const d = P.data; if (!d) return;
   if (document.querySelector('#ptBody [data-k]')) collectAnswers();   // keep typed notes across re-draws
   const issues = d.issues || [];
-  const tabs = P.ten ? ['Checklist'].concat(isTruck() ? TRUCK_TABS : PT_SIDES) : isTruck() ? TRUCK_TABS : PT_TABS;
+  const simple = !P.ten && !isTruck();          // 12/17/26: post-trip / yard check = checklist, no side tabs
+  const tabs = P.ten ? ['Checklist'] : isTruck() ? TRUCK_TABS : PT_TABS;
   const count = t => t === 'Checklist' ? tenQs().filter(q => (q.flagIf||[]).indexOf(F.answers[q.key]) >= 0).length : issues.filter(x=>x.side===t).length + P.add.filter(a=>a.side===t).length;
   const needs = t => t === 'Inside' && !P.washed;
   const isGood = t => !!(P.good && P.good[t]) && !count(t);
   const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
   let tabBody = '';
-  if (P.tab === 'Checklist') {
-    tabBody = '<div class="muted small">Everything starts on OK. Tap what\'s wrong.</div>' + questionsHTML(tenQs());
+  if (P.ten) {
+    tabBody = '<div class="muted small">Everything starts on OK. Tap what\'s wrong. Do not include already reported defects or issues.</div>' + questionsHTML(tenQs());
   } else if (P.tab === 'Inside') {
     tabBody = `<label class="f" style="margin-top:4px">Washed? <span class="req">*</span></label>
       <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.washed===v?' on':''}" onclick="ptSet('washed','${v}')">${v}</button>`).join('')}</div>
@@ -676,10 +695,10 @@ function ptRender(){
       <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
     </div>`}
-    <div class="card">
+    ${simple ? ptCheckCard(d) : P.ten ? `<div class="card"><h3>Checklist</h3>${tabBody}</div>` : `<div class="card">
       <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:isGood(t)?' <span class="tg">✓</span>':''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
-    </div>
+    </div>`}
     ${others.length ? `<div class="card">${questionsHTML(others)}</div>` : ''}
     <div class="card">
       <label class="f" style="margin-top:0">Anything else?</label>
@@ -696,10 +715,41 @@ function ptRender(){
   applyShowIf();
   document.querySelectorAll('#ptBody [data-k]:not(.chips)').forEach(el => { if (F.answers[el.dataset.k]) el.value = F.answers[el.dataset.k]; });
   $('#notes').addEventListener('input', e => P.notes = e.target.value);
+  if (P.ten && !isTruck()) { const w = document.querySelector('#ptBody .qw[data-q="washout"]');
+    if (w) w.insertAdjacentHTML('afterend', `<div class="muted small" style="margin:-2px 0 8px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`); }
+  document.querySelectorAll('#ptBody textarea[data-ck]').forEach(t => t.addEventListener('input', e => { const c = P.chk[t.dataset.ck]; if (c) c.text = e.target.value; }));
+  document.querySelectorAll('#ptBody input[data-ckpic]').forEach(f => f.addEventListener('change', async e => { const file = e.target.files[0], c = P.chk[f.dataset.ckpic]; if (file && c){ c.photo = await shrink(file); ptRender(); } }));
   if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
     const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
   ptLoadPhotos();
 }
+function ptCheckCard(d){
+  const rows = PT_CHECK.map(c => {
+    const st = P.chk[c.k];
+    return `<div class="ck${st?' bad':''}">
+      <div class="ckh"><span>${esc(c.label)}</span>
+        <div class="chips sm"><button type="button" class="chip${st?'':' on'}" onclick="ptChk('${c.k}',false)">OK</button><button type="button" class="chip${st?' on':''}" onclick="ptChk('${c.k}',true)">Issue</button></div></div>
+      ${st ? `<div class="ckb">
+        ${c.sides.length > 1 ? `<div class="chips sm" style="margin-bottom:8px">${c.sides.map(sd=>`<button type="button" class="chip${st.side===sd?' on':''}" onclick="ptChkSide('${c.k}','${sd}')">${PT_SHORT[sd]||sd}</button>`).join('')}</div>` : ''}
+        <textarea data-ck="${c.k}" placeholder="What's wrong?">${esc(st.text)}</textarea>
+        <label class="btn ghost" style="margin-top:6px;text-align:center;padding:10px">${st.photo?'Retake photo':'📷 Photo (optional)'}<input type="file" data-ckpic="${c.k}" accept="image/*" style="display:none"></label>
+        ${st.photo ? `<div class="thumbs"><img src="${st.photo}"></div>` : ''}</div>` : ''}
+    </div>`; }).join('');
+  return `<div class="card"><h3>Walk-around</h3>
+    <div class="muted small">Everything starts on OK. Tap what's wrong. Already on the list above? Tap it and hit Still there instead.</div>
+    ${rows}
+    <label class="f">Washed? <span class="req">*</span></label>
+    <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.washed===v?' on':''}" onclick="ptSet('washed','${v}')">${v}</button>`).join('')}</div>
+    <div class="muted small" style="margin-top:8px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>
+  </div>`;
+}
+function ptChk(k, bad){
+  const c = PT_CHECK.find(x => x.k === k);
+  if (!bad) delete P.chk[k];
+  else if (!P.chk[k]) P.chk[k] = { side: c.sides.length === 1 ? c.sides[0] : '', text:'', photo:'' };
+  ptRender();
+}
+function ptChkSide(k, sd){ if (P.chk[k]) P.chk[k].side = sd; ptRender(); }
 function ptGood(){
   const t = P.tab;
   if (P.good[t]) { delete P.good[t]; ptRender(); return; }
@@ -760,14 +810,18 @@ async function submitPostForm(){
   if(!who){ toast(mgr ? 'Add your name' : 'Add your alpha'); $('#driver').focus(); return; }
   if(!P.tr || !P.data){ toast('Look up the trailer first'); $('#trailer').focus(); return; }
   if(!P.fuel){ toast('Tap the reefer fuel level'); return; }
-  if(!P.washed){ P.tab = 'Inside'; ptRender(); toast('Answer Washed? on the Inside tab'); return; }
-  if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
+  if(!P.washed){ toast('Answer Washed?'); return; }
+  const bad = PT_CHECK.filter(c => P.chk[c.k]);
+  for (const c of bad){ const st = P.chk[c.k];
+    if (!st.side){ toast(c.label + ': tap which side'); return; }
+    if (!String(st.text||'').trim()){ toast(c.label + ': say what\'s wrong'); return; } }
   collectAnswers();
   if(mgr) store('mgrName', who); else { store('alpha', who); store('truck', $('#truck').value.trim()); }
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   const payload = { role: mgr ? 'Manager' : 'Driver', pin, driver: mgr ? 'MANAGER' : who, manager: mgr ? who : '',
     truck:$('#truck').value.trim(), trailer:P.tr, fuel:P.fuel, clean:P.clean, washed:P.washed,
-    seen:Object.keys(P.seen), goodSides:Object.keys(P.good||{}).filter(t => !P.add.some(a => a.side === t)), newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
+    seen:Object.keys(P.seen), goodSides:PT_TABS.filter(t => !bad.some(c => P.chk[c.k].side === t)),
+    newIssues:bad.map(c=>({side:P.chk[c.k].side, zone:c.zone, text:String(P.chk[c.k].text).trim(), photo:P.chk[c.k].photo})),
     answers:F.answers, notes:(P.notes||'').trim(), lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
     const r = await call('apiSubmitPostTrip2', payload);
@@ -782,7 +836,7 @@ async function submitPostForm(){
 function openTruckDefect(noPush){
   if(!noPush) history.pushState({v:'truck'}, '', APP_URL + '?m=truck');
   F = { answers:{}, photos:[] };
-  P = { kind:'truck', tr:'', data:null, seen:{}, add:[], tab:'Driver Side', open:{}, adding:null, clean:'x', washed:'x' };
+  P = { kind:'truck', tr:'', data:null, seen:{}, fixed:{}, add:[], tab:'Driver Side', open:{}, adding:null, clean:'x', washed:'x' };
   S.view='truck'; S.mode='truck'; S.current=null; setHeader('Report Truck Defect', 'goHome', false); setBar('');
   $('#main').innerHTML = `<div class="card">
       <div class="two">
@@ -803,13 +857,13 @@ async function submitTruckDefect(){
   if(!who){ toast('Add your alpha'); $('#driver').focus(); return; }
   if(!P.tr || !P.data){ toast('Look up the truck first'); return; }
   if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
-  if(!P.add.length && !Object.keys(P.seen).length){ toast('Add an issue, or mark one Still there'); return; }
+  if(!P.add.length && !Object.keys(P.seen).length && !Object.keys(P.fixed).length){ toast('Add an issue, or mark one Still there / Already fixed'); return; }
   store('alpha', who); store('truck', P.tr);
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   try{
-    const r = await call('apiSubmitTruckDefect', { driver: who, truck: P.tr, seen:Object.keys(P.seen), notes:(P.notes||'').trim(),
+    const r = await call('apiSubmitTruckDefect', { driver: who, truck: P.tr, seen:Object.keys(P.seen), fixed:Object.keys(P.fixed), notes:(P.notes||'').trim(),
       newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})) });
-    toast('Sent to the shop list' + (r.added ? ' · ' + r.added + ' new' : '') + (r.seen ? ' · ' + r.seen + ' still there' : '') + '. Thanks.');
+    toast('Sent to the shop list' + (r.added ? ' · ' + r.added + ' new' : '') + (r.seen ? ' · ' + r.seen + ' still there' : '') + (r.fixed ? ' · ' + r.fixed + ' fixed' : '') + '. Thanks.');
     goHome();
   }catch(e){ btn.disabled=false; btn.textContent='Submit defect report'; toast('Failed: '+(e.message||e)); }
 }
@@ -964,7 +1018,7 @@ function startYard(){
 function tenQs(){ const k = isTruck() ? 'truck' : 'trailer'; return (Y.qs || []).filter(q => (q.unit || 'trailer') === 'both' || q.unit === k || (!q.unit && k === 'trailer')); }
 function tenDefaults(){
   // every checklist item starts on its "good" answer (first option that isn't a flag)
-  tenQs().forEach(q => { if (q.type !== 'choice' || q.showIf || F.answers[q.key]) return;
+  tenQs().forEach(q => { if (q.type !== 'choice' || q.showIf || F.answers[q.key] || q.key === 'reefer_fuel') return;   // fuel is a reading, not OK/not
     const good = (q.options || []).find(o => (q.flagIf || []).indexOf(o) < 0); if (good) F.answers[q.key] = good; });
 }
 // 10% v2 (12/17/26): trailer or truck, open Issue Log items (Still there / Clear - fixed), Checklist tab + side tabs
