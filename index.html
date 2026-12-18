@@ -184,14 +184,14 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 // Talks to the Google Sheet through the script's data endpoint. credentials:'omit' = no Google login ever involved.
 async function call(fn, arg){
   let r;
-  const POSTS = {apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout', apiSubmitTruckDefect:'truckdefect'};
+  const POSTS = {apiSubmitPod:'pod', apiSubmitSurvey:'submit', apiSubmitPostTrip:'posttrip', apiManager:'mgr', apiSubmitYard:'yard', apiSubmitPostTrip2:'posttrip2', apiSubmitWashout:'washout', apiSubmitTruckDefect:'truckdefect'};
   if (POSTS[fn]) {
     r = await fetch(API_URL, { method:'POST', credentials:'omit', redirect:'follow',
       headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
     const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetTrailer:'trailer', apiGetTruck:'truck'}[fn];
-    r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow' });
+    r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow', cache:'no-store' });
   }
   if (!r.ok) throw new Error('Network error ' + r.status);
   const j = await r.json();
@@ -301,6 +301,8 @@ function renderHome(){
       <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
     <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
       <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
+    <div class="tile" onclick="openPod()"><div class="ic">📄</div>
+      <div><div class="t1">Send POD</div><div class="t2">Snap your signed POD · goes straight to the office</div></div></div>
     <div class="tile" onclick="openTruckDefect()"><div class="ic">🚛</div>
       <div><div class="t1">Report Truck Defect</div><div class="t2">Something wrong with your tractor</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
@@ -323,39 +325,69 @@ function openFuel(noPush){
     if(S.view==='fuel') renderFuel();
   }).catch(e => { if(!FUEL) $('#main').innerHTML = '<div class="card err">Could not load fuel stops: '+esc(e.message||e)+'</div>'; else toast('Offline. Showing saved fuel list.'); });
 }
-function renderFuel(){
+// 12/17/26 fuel v2: grouped By state (default) or By store, tap a group to open it, search box, Near me = within 200 mi
+const FUEL_UI = { open:{}, q:'', near:null };
+function fuelMiles(a, b){ const R=3958.8, r=x=>x*Math.PI/180, dLa=r(b.lat-a.lat), dLo=r(b.lng-a.lng);
+  const h=Math.sin(dLa/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+function fuelItem(x, sub){
+  const map = (x.lat!=null) ? 'https://www.google.com/maps/dir/?api=1&destination=' + x.lat + ',' + x.lng
+    : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([x.name, x.a1, x.city, x.st, x.zip].join(' '));
+  return `<a class="item fuel" href="${map}" target="_blank" rel="noopener">
+    <div><div class="nm">${esc(x.name)}</div>
+      ${x.a2 ? `<div class="small"><b>${esc(x.a2)}</b></div>` : ''}
+      <div class="muted small">${esc(x.a1)}, ${esc(x.city)}, ${esc(x.st)} ${esc(x.zip)}</div></div>
+    <div class="right muted small" style="flex-direction:column;align-items:flex-end;gap:2px">${sub ? `<b style="color:var(--ink)">${sub}</b>` : ''}${x.n ? '#'+esc(x.n) : ''}<span>Map ›</span></div></a>`;
+}
+function fuelNear(){
+  if(FUEL_UI.near){ FUEL_UI.near = null; store('fuelView', store('fuelPrev') || 'state'); renderFuel(); return; }
+  if(!navigator.geolocation){ toast('Location not available on this device'); return; }
+  const b = $('#fuelNear'); if (b) b.textContent = 'Locating…';
+  navigator.geolocation.getCurrentPosition(p => {
+    S.here = { lat:p.coords.latitude, lng:p.coords.longitude }; FUEL_UI.near = S.here;
+    if (store('fuelView') !== 'near') store('fuelPrev', store('fuelView') || 'state');
+    store('fuelView', 'near'); renderFuel();
+  }, () => { if (b) b.textContent = '📍 Near me'; toast('Location permission denied - turn on location for this site'); }, { enableHighAccuracy:false, timeout:12000, maximumAge:300000 });
+}
+function fuelGroup(k){ FUEL_UI.open[k] = !FUEL_UI.open[k]; renderFuel(true); }
+function renderFuel(keepScroll){
   if(!FUEL){ $('#main').innerHTML = '<div class="spin">Loading fuel stops…</div>'; return; }
   const stops = FUEL.stops || [];
-  const states = [...new Set(stops.map(x=>x.st))].sort();
-  let st = store('fuelSt') || '';
-  if (st && states.indexOf(st) < 0) st = '';
-  const inSt = st ? stops.filter(x=>x.st===st) : [];
-  const brands = {}; inSt.forEach(x => { const b = brandOf(x.name); brands[b] = (brands[b]||0)+1; });
-  let br = store('fuelBrand') || '';
-  if (br && !brands[br]) br = '';
-  const list = inSt.filter(x => !br || brandOf(x.name)===br).sort((a,b)=>a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
-  const map = x => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([x.name, x.a1, x.city, x.st, x.zip].join(' '));
+  let view = store('fuelView') || 'state';
+  if (view === 'near' && !FUEL_UI.near) view = store('fuelPrev') || 'state';
+  const q = FUEL_UI.q.trim().toUpperCase();
+  const match = x => !q || [x.name, x.city, x.st, x.zip, x.a1, x.n].join(' ').toUpperCase().indexOf(q) >= 0;
+  const list = stops.filter(match);
+  let body = '';
+  if (view === 'near') {
+    const here = FUEL_UI.near, noGeo = list.filter(x => x.lat == null).length;
+    const near = list.filter(x => x.lat != null).map(x => ({ x, mi: fuelMiles(here, x) })).filter(o => o.mi <= 200).sort((a,b) => a.mi - b.mi);
+    body = `<div class="muted small" style="margin:0 2px 8px">${near.length} approved stop${near.length===1?'':'s'} within 200 miles, closest first.${noGeo ? ' ' + noGeo + ' stop' + (noGeo>1?'s':'') + ' not mapped yet.' : ''}</div>`
+      + '<div class="list">' + (near.map(o => fuelItem(o.x, Math.round(o.mi) + ' mi')).join('') || '<div class="spin">No approved stops within 200 miles.</div>') + '</div>';
+  } else {
+    const keyOf = view === 'store' ? (x => brandOf(x.name)) : (x => x.st);
+    const groups = {}; list.forEach(x => { (groups[keyOf(x)] = groups[keyOf(x)] || []).push(x); });
+    const keys = Object.keys(groups).sort();
+    const autoOpen = q && list.length <= 40;
+    body = keys.map(k => {
+      const g = groups[k], open = autoOpen || FUEL_UI.open[view + ':' + k];
+      const sorted = view === 'store'
+        ? g.sort((a,b) => a.st.localeCompare(b.st) || a.city.localeCompare(b.city))
+        : g.sort((a,b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
+      const sub = view === 'store' ? [...new Set(g.map(x=>x.st))].sort().join(', ') : [...new Set(g.map(x=>brandOf(x.name)))].length + ' store' + ([...new Set(g.map(x=>brandOf(x.name)))].length>1?'s':'');
+      return `<div class="grp" onclick="fuelGroup('${esc((view + ':' + k).replace(/'/g,"\\'"))}')"><div><span class="chev">${open?'▾':'▸'}</span> <b>${esc(k)}</b> <span class="muted small">· ${esc(sub)}</span></div><span class="badge">${g.length}</span></div>`
+        + (open ? `<div class="sub list">${sorted.map(x => fuelItem(x, view === 'store' ? esc(x.st) : '')).join('')}</div>` : '');
+    }).join('') || '<div class="spin">No stops match.</div>';
+  }
+  const chip = (v, label) => `<button type="button" class="chip${view===v?' on':''}" onclick="${v==='near' ? 'fuelNear()' : `FUEL_UI.near=null;store('fuelView','${v}');renderFuel()`}" ${v==='near'?'id="fuelNear"':''}>${label}</button>`;
   $('#main').innerHTML = `
     <div class="card">
-      <div class="muted small" style="margin-bottom:8px">Approved list${FUEL.asOf ? ' · current as of <b>'+esc(FUEL.asOf)+'</b>' : ''}${FUEL.file ? '<br>'+esc(FUEL.file) : ''}</div>
-      <label class="f" style="margin-top:0">State</label>
-      <select class="t" id="fuelSt" onchange="store('fuelSt',this.value);store('fuelBrand','');renderFuel()">
-        <option value="">Pick a state…</option>
-        ${states.map(s=>`<option value="${esc(s)}" ${s===st?'selected':''}>${esc(s)} (${stops.filter(x=>x.st===s).length})</option>`).join('')}
-      </select>
-      ${st ? `<label class="f">Store</label>
-      <select class="t" id="fuelBrand" onchange="store('fuelBrand',this.value);renderFuel()">
-        <option value="">All stores (${inSt.length})</option>
-        ${Object.keys(brands).sort().map(b=>`<option value="${esc(b)}" ${b===br?'selected':''}>${esc(b)} (${brands[b]})</option>`).join('')}
-      </select>` : ''}
+      <div class="muted small" style="margin-bottom:8px">Approved list${FUEL.asOf ? ' · current as of <b>'+esc(FUEL.asOf)+'</b>' : ''} · ${stops.length} stops</div>
+      <div class="chips big2">${chip('state','By state')}${chip('store','See by store')}${chip('near','📍 Near me')}</div>
+      <input class="t" id="fuelQ" placeholder="Search city, store, zip…" autocomplete="off" value="${esc(FUEL_UI.q)}" style="margin-top:10px">
     </div>
-    ${!st ? '<div class="muted" style="text-align:center;padding:16px">Pick a state to see its approved fuel stops.</div>' :
-      '<div class="list">' + (list.map(x => `<a class="item fuel" href="${map(x)}" target="_blank" rel="noopener">
-        <div><div class="nm">${esc(x.name)}</div>
-          ${x.a2 ? `<div class="small"><b>${esc(x.a2)}</b></div>` : ''}
-          <div class="muted small">${esc(x.a1)}, ${esc(x.city)}, ${esc(x.st)} ${esc(x.zip)}</div></div>
-        <div class="right muted small">${x.n ? '#'+esc(x.n) : ''}<br>Map ›</div></a>`).join('') || '<div class="spin">No stops match.</div>') + '</div>'}`;
-  window.scrollTo(0,0);
+    ${body}`;
+  const fq = $('#fuelQ'); fq.addEventListener('input', e => { FUEL_UI.q = e.target.value; const pos = e.target.selectionStart; renderFuel(true); const n = $('#fuelQ'); n.focus(); try { n.setSelectionRange(pos,pos); } catch(_){} });
+  if (!keepScroll) window.scrollTo(0,0);
 }
 
 /* ---------- location detail ---------- */
@@ -609,6 +641,7 @@ async function ptLoad(){
   if (P.ten) tenDefaults();
   ptRender();
   if (P.ten) { setBar('<button class="btn primary" id="send" onclick="submitTen()">Save &amp; next</button>'); return; }
+  if (P.yard) { setBar('<button class="btn primary" id="send" onclick="submitYardQuick()">Save &amp; next</button>'); return; }
   setBar(isTruck() ? `<button class="btn primary" id="send" onclick="submitTruckDefect()">Submit defect report</button>`
     : `<button class="btn primary" id="send" onclick="submitPostForm()">${P.mgr ? 'Submit yard check' : 'Submit post-trip'}</button>`);
 }
@@ -638,6 +671,7 @@ function ptLoadPhotos(){ document.querySelectorAll('img[data-pid]:not([src])').f
 
 function ptRender(){
   const d = P.data; if (!d) return;
+  if (P.yard) return yardRender();
   if (document.querySelector('#ptBody [data-k]')) collectAnswers();   // keep typed notes across re-draws
   const issues = d.issues || [];
   const simple = !P.ten && !isTruck();          // 12/17/26: post-trip / yard check = checklist, no side tabs
@@ -685,7 +719,7 @@ function ptRender(){
       <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">${lastFuel}</div>
     </div>`}
-    ${simple ? ptSidesCard(d) : P.ten ? `<div class="card"><h3>Checklist</h3>${tabBody}</div>` : `<div class="card">
+    ${simple ? ptSidesCard(d) : P.ten ? ptSidesCard(d) + `<div class="card"><h3>Checklist</h3>${tabBody}</div>` : `<div class="card">
       <div class="tabs">${tabs.map(t=>`<button class="tab${P.tab===t?' on':''}" onclick="ptTab('${t}')">${t}${needs(t)?' <span class="tc">!</span>':count(t)?` <span class="tc">${count(t)}</span>`:isGood(t)?' <span class="tg">✓</span>':''}</button>`).join('')}</div>
       <div class="tabbody">${tabBody}</div>
     </div>`}
@@ -712,7 +746,8 @@ function ptRender(){
   ptLoadPhotos();
 }
 function ptSidesCard(d){
-  const rows = PT_TABS.map(sd => {
+  const list = isTruck() ? TRUCK_TABS : PT_TABS;
+  const rows = list.map(sd => {
     const st = P.sides[sd], mine = P.add.map((a,i)=>({a,i})).filter(o=>o.a.side===sd);
     const q = sd.replace(/'/g,"\\'");
     return `<div class="ck${st==='bad'?' bad':st==='good'?' ok':''}">
@@ -725,12 +760,12 @@ function ptSidesCard(d){
         ${P.adding && P.adding.side === sd ? ptAddHTML() : `<button class="btn ghost" style="margin-top:6px;padding:10px" onclick="ptStartAdd('${q}')">+ Add ${mine.length?'another ':''}defect</button>`}
       </div>` : ''}
     </div>`; }).join('');
-  const left = PT_TABS.filter(sd => !P.sides[sd]).length;
+  const left = list.filter(sd => !P.sides[sd]).length;
   return `<div class="card"><h3>Walk-around</h3>
     <div class="muted small">Check each side: tap Good, or Defect to report what's wrong. Already on the list above? Tap it and hit Still there instead.${left ? ` <b>${left} side${left>1?'s':''} left.</b>` : ''}</div>
     ${rows}
-    <label class="f">Clean and free of debris? <span class="req">*</span></label>
-    <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.clean===v?' on':''}" onclick="ptSet('clean','${v}')">${v}</button>`).join('')}</div>
+    ${P.ten ? '' : `<label class="f">Clean and free of debris? <span class="req">*</span></label>
+    <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.clean===v?' on':''}" onclick="ptSet('clean','${v}')">${v}</button>`).join('')}</div>`}
   </div>`;
 }
 function ptSide(sd, v){
@@ -861,6 +896,55 @@ async function submitTruckDefect(){
   }catch(e){ btn.disabled=false; btn.textContent='Submit defect report'; toast('Failed: '+(e.message||e)); }
 }
 
+/* ---------- send POD (12/17/26) -> BOL's folder ---------- */
+let POD = null;
+function podShrink(file){   // bigger + sharper than issue photos so the POD stays readable
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const max=2000, s=Math.min(1, max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas'); c.width=img.width*s; c.height=img.height*s;
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg',0.85)); };
+    img.onerror = () => { URL.revokeObjectURL(url); res(''); };
+    img.src = url;
+  });
+}
+function openPod(noPush){
+  if(!noPush) history.pushState({v:'pod'}, '', APP_URL + '?m=pod');
+  POD = POD && POD.photos.length ? POD : { photos:[] };
+  S.view='pod'; setHeader('Send POD', 'goHome', false);
+  $('#main').innerHTML = `<div class="card">
+      <div class="two">
+        <div><label class="f" style="margin-top:0">Your alpha <span class="req">*</span></label><input class="t" id="pAlpha" autocapitalize="characters" autocomplete="off" placeholder="e.g. KNOE2" value="${esc(POD.alpha||store('alpha')||'')}"></div>
+        <div><label class="f" style="margin-top:0">Load # or Shipment ID <span class="req">*</span></label><input class="t" id="pLoad" autocapitalize="characters" autocomplete="off" value="${esc(POD.load||'')}"></div>
+      </div>
+      <label class="btn primary" style="margin-top:14px;text-align:center">📷 ${POD.photos.length ? 'Add another page' : 'Take photo of POD'}<input type="file" id="pPic" accept="image/*" capture="environment" style="display:none"></label>
+      <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="pLib" accept="image/*" multiple style="display:none"></label>
+      ${POD.photos.length ? `<div class="thumbs" style="margin-top:10px">${POD.photos.map((p,i)=>`<span style="position:relative;display:inline-block"><img src="${p}"><button class="xbtn" style="position:absolute;top:-6px;right:-6px" onclick="podRemove(${i})">✕</button></span>`).join('')}</div>
+        <div class="muted small">${POD.photos.length} page${POD.photos.length>1?'s':''} ready. Flat, in the light, whole page in the frame.</div>` : '<div class="muted small" style="margin-top:8px">One photo per page. Lay it flat, good light, whole page in the frame.</div>'}
+    </div>`;
+  $('#pLoad').addEventListener('input', e => POD.load = e.target.value);
+  $('#pAlpha').addEventListener('input', e => POD.alpha = e.target.value);
+  const add = async files => { for (const f of files) { if (POD.photos.length >= 10) { toast('10 pages max'); break; } const d = await podShrink(f); if (d) POD.photos.push(d); } POD.load = $('#pLoad').value; openPod(true); };
+  $('#pPic').addEventListener('change', e => add([...e.target.files]));
+  $('#pLib').addEventListener('change', e => add([...e.target.files]));
+  setBar(POD.photos.length ? `<button class="btn primary" id="send" onclick="submitPod()">Send ${POD.photos.length} page${POD.photos.length>1?'s':''}</button>` : '');
+  window.scrollTo(0,0);
+}
+function podRemove(i){ POD.photos.splice(i,1); POD.load = $('#pLoad').value; openPod(true); }
+async function submitPod(){
+  const who = $('#pAlpha').value.trim().toUpperCase(), load = $('#pLoad').value.trim();
+  if(!who){ toast('Add your alpha'); $('#pAlpha').focus(); return; }
+  if(!load){ toast('Add the load # or shipment ID'); $('#pLoad').focus(); return; }
+  if(!POD.photos.length){ toast('Take a photo first'); return; }
+  store('alpha', who);
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
+  try{
+    const r = await call('apiSubmitPod', { driver: who, load, photos: POD.photos });
+    toast('POD sent · ' + r.saved + ' page' + (r.saved>1?'s':'') + '. Thanks.');
+    POD = null; goHome();
+  }catch(e){ btn.disabled=false; btn.textContent='Send again'; toast('Failed: '+(e.message||e)); }
+}
+
 /* ---------- report washout ---------- */
 let W = null;
 function openWashout(){
@@ -966,12 +1050,77 @@ function renderMgrMenu(){
     <div class="tile post" onclick="openTenPct()"><div class="ic">🔍</div>
       <div><div class="t1">10% Inspection</div><div class="t2">Trailers and trucks · see and clear open issues${Y.done.length?' · '+Y.done.length+' done this session':''}</div></div></div>
     <div class="tile" onclick="openYardCheck()"><div class="ic">📋</div>
-      <div><div class="t1">Yard Check</div><div class="t2">Same post-trip, logged as MANAGER</div></div></div>
+      <div><div class="t1">Yard Check</div><div class="t2">Quick: reefer fuel + does it start</div></div></div>
     <button class="mgrlink" onclick="lockManager()">Lock manager tools on this phone</button>
   </div>`;
 }
 function openTenPct(){ if (Y.manager && Y.location) renderYardTrailer(); else renderYardSetup(); }
-function openYardCheck(){ openPostForm(true); }
+// 12/17/26 Yard Check v2: quick manager check only - reefer fuel + does the reefer start. Not a post-trip.
+let YC_DONE = [];
+function openYardCheck(){
+  if(!store('mgrPin')){ toast('Manager tools are locked'); return openManager(true); }
+  F = { answers:{}, photos:[] };
+  P = { kind:'trailer', yard:true, mgr:true, tr:'', data:null, fuel:'', starts:'', seen:{}, add:[], open:{}, adding:null, notes:'' };
+  S.view='yard'; setHeader('Yard Check', 'renderMgrMenu', false);
+  const done = YC_DONE.length ? `<div class="done">${YC_DONE.map(d=>`<span class="${d.f?'fl':''}">${esc(d.t)}${d.f?' ⚑':''}</span>`).join('')}</div>` : '';
+  $('#main').innerHTML = `
+    <div class="card">
+      <label class="f" style="margin-top:0">Your name <span class="req">*</span></label>
+      <input class="t" id="driver" autocomplete="off" placeholder="e.g. Chancy Rust" value="${esc(store('mgrName')||'')}">
+      <label class="f">Trailer # <span class="req">*</span></label>
+      <div class="two"><div><input class="t big" id="trailer" inputmode="numeric" autocomplete="off" placeholder="077647"></div>
+        <div style="max-width:110px"><button class="btn ghost" style="padding:13px" onclick="ptLoad()">Look up</button></div></div>
+      <div class="muted small" style="margin-top:8px">Quick check: reefer fuel and does it start. ${YC_DONE.length} checked this session.</div>
+    </div>
+    ${done}
+    <div id="ptBody"><p class="muted small" style="text-align:center">Enter the trailer # to start.</p></div>`;
+  $('#trailer').addEventListener('input', e => { const d = e.target.value.replace(/\D/g,''); if (d.length >= 5 && d !== P.tr) ptLoad(); });
+  $('#trailer').addEventListener('keydown', e => { if (e.key === 'Enter') ptLoad(); });
+  setBar(''); window.scrollTo(0,0);
+  if (store('mgrName')) $('#trailer').focus();
+}
+function yardRender(){
+  const d = P.data;
+  const reefer = (d.issues || []).filter(x => x.side === 'Reefer Unit');
+  const lastFuel = d.fuel ? `Last reported: <b>${esc(d.fuel.level)}</b>, ${esc(d.fuel.date)}${d.fuel.by ? ' (' + esc(d.fuel.by) + ')' : ''}` : 'No fuel reading on file yet.';
+  $('#ptBody').innerHTML = `
+    <div class="card">
+      <h3>Reefer fuel <span class="req">*</span></h3>
+      <div class="gauge">${PT_FUEL.map((f,i)=>`<button class="g${P.fuel===f?' on':''}${P.fuel && PT_FUEL.indexOf(P.fuel)>=i?' fill':''}" onclick="ptSet('fuel','${f}')">${f}</button>`).join('')}</div>
+      <div class="muted small" style="margin-top:8px">${lastFuel}</div>
+      <label class="f">Does the reefer start? <span class="req">*</span></label>
+      <div class="chips big2">${['Yes','No'].map(v=>`<button class="chip${P.starts===v?' on':''}" onclick="ptSet('starts','${v}')">${v}</button>`).join('')}</div>
+      ${reefer.length ? `<div class="muted small" style="margin-top:10px"><b>Open reefer issues:</b> ${reefer.map(x=>esc(x.issue) + (x.date?' ('+esc(x.date)+')':'')).join(' · ')}</div>` : ''}
+      ${d.offline ? '<div class="err small" style="margin-top:8px">Could not load trailer history. You can still save.</div>' : ''}
+      <label class="f">Note (optional)</label>
+      <input class="t" id="notes" autocomplete="off" placeholder="Anything quick…" value="${esc(P.notes||'')}">
+    </div>`;
+  $('#notes').addEventListener('input', e => P.notes = e.target.value);
+}
+async function submitYardQuick(){
+  const who = $('#driver').value.trim();
+  if(!who){ toast('Add your name'); $('#driver').focus(); return; }
+  if(!P.tr || !P.data){ toast('Look up the trailer first'); return; }
+  if(!P.fuel){ toast('Tap the reefer fuel level'); return; }
+  if(!P.starts){ toast('Does the reefer start?'); return; }
+  store('mgrName', who);
+  // won't start: mark an open won't-run item still there, or log a new Reefer Unit issue
+  const newIssues = [], seen = [];
+  if (P.starts === 'No') {
+    const hit = (P.data.issues||[]).find(x => x.side === 'Reefer Unit' && /start|run|dead|engine/i.test(x.issue));
+    if (hit) seen.push(hit.key); else newIssues.push({ side:'Reefer Unit', zone:"Won't run", text:'Reefer would not start (yard check)', photo:'' });
+  }
+  const btn = $('#send'); btn.disabled = true; btn.textContent = 'Saving…';
+  try{
+    await call('apiSubmitPostTrip2', { role:'Manager', yard:true, pin:store('mgrPin'), driver:'MANAGER', manager:who, truck:'', trailer:P.tr,
+      fuel:P.fuel, reeferStarts:P.starts, clean:'', washed:'', seen, goodSides:[], newIssues, answers:{}, notes:(P.notes||'').trim(),
+      lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' });
+    YC_DONE.push({ t:P.tr, f: P.starts === 'No' || ['Empty','1/4'].indexOf(P.fuel) >= 0 });
+    toast(P.tr + ' saved' + (P.starts === 'No' ? ' · won\'t start logged' : ''));
+    openYardCheck();
+  }catch(e){ btn.disabled=false; btn.innerHTML='Save &amp; next'; toast('Failed: '+(e.message||e));
+    if(/PIN/i.test(e.message||'')){ store('mgrPin',''); openManager(true); } }
+}
 function renderPin(err){
   setHeader('Manager tools', 'goHome', false);
   $('#main').innerHTML = `<div class="card">
@@ -1008,7 +1157,9 @@ function startYard(){
   Y.manager = a; store('mgrName', a); store('ycLoc', Y.location);
   renderYardTrailer();
 }
-function tenQs(){ const k = isTruck() ? 'truck' : 'trailer'; return (Y.qs || []).filter(q => (q.unit || 'trailer') === 'both' || q.unit === k || (!q.unit && k === 'trailer')); }
+// 12/17/26: walk-around sides cover tires / lights / glad hands / body / glass, so those drop off the 10% checklist
+const TEN_SIDE_KEYS = /^(tires|gladhands|lights|components|glass_mirrors)(_note)?$/;
+function tenQs(){ const k = isTruck() ? 'truck' : 'trailer'; return (Y.qs || []).filter(q => !TEN_SIDE_KEYS.test(q.key) && ((q.unit || 'trailer') === 'both' || q.unit === k || (!q.unit && k === 'trailer'))); }
 function tenDefaults(){
   // every checklist item starts on its "good" answer (first option that isn't a flag)
   tenQs().forEach(q => { if (q.type !== 'choice' || q.showIf || F.answers[q.key] || q.key === 'reefer_fuel') return;   // fuel is a reading, not OK/not
@@ -1018,7 +1169,7 @@ function tenDefaults(){
 function renderYardTrailer(){
   F = { answers:{}, photos:[] };
   const kind = store('ycKind') === 'truck' ? 'truck' : 'trailer';
-  P = { kind, ten:true, mgr:true, tr:'', data:null, seen:{}, clear:{}, add:[], tab:'Checklist', open:{}, adding:null, clean:'x', washed:'x' };
+  P = { kind, ten:true, mgr:true, tr:'', data:null, seen:{}, clear:{}, add:[], sides:{}, tab:'Checklist', open:{}, adding:null, clean:'x', washed:'x' };
   S.view='ten';
   setHeader('10% Inspection', 'renderMgrMenu', false);
   const done = Y.done.length ? `<div class="done">${Y.done.map(d=>`<span class="${d.f?'fl':''}">${esc(d.t)}${d.f?' ⚑':''}</span>`).join('')}</div>` : '';
@@ -1042,7 +1193,9 @@ function renderYardTrailer(){
 }
 async function submitTen(){
   if(!P.tr || !P.data){ toast('Look up the ' + P.kind + ' first'); return; }
-  if(P.adding){ toast('Finish or cancel the issue you are adding'); return; }
+  if(P.adding){ toast('Finish or cancel the defect you are adding'); return; }
+  const sl = (isTruck() ? TRUCK_TABS : PT_TABS).filter(sd => !P.sides[sd] || (P.sides[sd] === 'bad' && !P.add.some(a => a.side === sd)));
+  if(sl.length){ toast('Mark Good or add a defect: ' + sl.join(', ')); return; }
   if (document.querySelector('#ptBody [data-k]')) collectAnswers();
   const qs = tenQs();
   const missing = qs.filter(q => q.type==='choice' && !q.showIf && !F.answers[q.key]);
@@ -1051,7 +1204,7 @@ async function submitTen(){
   if(nc && !confirm('Clear ' + nc + ' issue' + (nc>1?'s':'') + ' as fixed on the Issue Log?')) return;
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Saving…';
   const payload = { pin:Y.pin, manager:Y.manager, location:Y.location, kind:P.kind, trailer:P.tr, answers:F.answers,
-    notes:(P.notes||'').trim(), photos:[], seen:Object.keys(P.seen), clear:Object.keys(P.clear),
+    notes:(P.notes||'').trim(), photos:[], seen:Object.keys(P.seen), clear:Object.keys(P.clear), goodSides:Object.keys(P.sides).filter(sd => P.sides[sd] === 'good'),
     newIssues:P.add.map(a=>({side:a.side, zone:a.zone, text:a.text, photo:a.photo, dupKey:a.dupKey, dup:a.dup})),
     lat:S.here?S.here.lat:'', lng:S.here?S.here.lng:'' };
   try{
@@ -1085,6 +1238,7 @@ window.addEventListener('popstate', e => {
   else if(st.v==='post' || st.v==='postmenu' || st.v==='wash') renderPostMenu(true);
   else if(st.v==='tlook') openTrailerLookup(true);
   else if(st.v==='truck') openTruckDefect(true);
+  else if(st.v==='pod') openPod(true);
   else if(st.v==='mgr') openManager(true);
   else if(st.v==='fuel') openFuel(true);
   else renderHome();
@@ -1101,6 +1255,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else if(INITIAL_MODE==='post' || INITIAL_MODE==='wash'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
     else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
     else if(INITIAL_MODE==='truck'){ history.replaceState({v:'truck'}, ''); openTruckDefect(true); }
+    else if(INITIAL_MODE==='pod'){ history.replaceState({v:'pod'}, ''); openPod(true); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
