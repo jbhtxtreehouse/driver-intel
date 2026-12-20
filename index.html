@@ -251,8 +251,8 @@ function renderList(){
   const q = $('#q').value.trim().toLowerCase();
   let items = all.filter(l => !q || [l.name,l.cust,l.city,l.state,l.type].join(' ').toLowerCase().includes(q));
   if (S.mode==='shops' && !all.length){ $('#main').innerHTML = '<div class="spin">No shops loaded yet.</div>'; return; }
-  // flat list when searching, using Near me, or looking at shops
-  if (q || (S.nearOn && S.here) || S.mode==='shops') {
+  // flat list when searching or using Near me
+  if (q || (S.nearOn && S.here)) {
     if (S.nearOn && S.here){
       items.forEach(l => l.dist = (l.lat!=null) ? miles(S.here.lat,S.here.lng,l.lat,l.lng) : null);
       items.sort((a,b)=>(a.dist==null)-(b.dist==null) || a.dist-b.dist);
@@ -262,9 +262,10 @@ function renderList(){
       (items.length>shown.length ? `<div class="muted small" style="text-align:center">Showing ${shown.length} of ${items.length}. Keep typing to narrow it down.</div>` : '') + '</div>';
     return;
   }
-  // grouped by customer
+  // grouped by customer (deliveries) or by state (shops, 12/20/26)
+  const shops = S.mode === 'shops', keyOf = l => shops ? (l.state || 'No state') : custOf(l);
   const groups = {};
-  items.forEach(l => (groups[custOf(l)] = groups[custOf(l)] || []).push(l));
+  items.forEach(l => (groups[keyOf(l)] = groups[keyOf(l)] || []).push(l));
   const names = Object.keys(groups).sort();
   // favorites (saved on this phone only) pinned on top
   const favs = all.filter(l => isFav(l.id)).sort((a,b)=>a.name.localeCompare(b.name));
@@ -273,13 +274,13 @@ function renderList(){
         <div><span class="chev">${favOpen?'▾':'▸'}</span> <b>★ FAVORITES</b> <span class="muted small">${favs.length} stop${favs.length>1?'s':''}</span></div>
       </div>` + (favOpen ? '<div class="sub fav">'+favs.map(l=>itemHTML(l,false)).join('')+'</div>' : '') : '';
   $('#main').innerHTML = '<div class="list">' + favHTML + names.map(c => {
-    const g = groups[c].sort((a,b)=>stopLabel(a).localeCompare(stopLabel(b)));
+    const g = groups[c].sort((a,b)=> shops ? (a.city||'').localeCompare(b.city||'') || a.name.localeCompare(b.name) : stopLabel(a).localeCompare(stopLabel(b)));
     const reps = g.reduce((t,l)=>t+(l.n||0),0);
-    const open = !!OPEN[c];
-    return `<div class="grp" onclick="toggleGroup('${esc(c).replace(/'/g,"\\'")}')">
-        <div><span class="chev">${open?'▾':'▸'}</span> <b>${esc(c)}</b> <span class="muted small">${g.length} stop${g.length>1?'s':''}</span></div>
+    const ok = (shops ? 'S:' : '') + c, open = !!OPEN[ok];
+    return `<div class="grp" onclick="toggleGroup('${esc(ok).replace(/'/g,"\\'")}')">
+        <div><span class="chev">${open?'▾':'▸'}</span> <b>${esc(c)}</b> <span class="muted small">${g.length} ${shops ? 'shop' : 'stop'}${g.length>1?'s':''}</span></div>
         ${reps ? `<span class="badge has">${reps} report${reps>1?'s':''}</span>` : ''}
-      </div>` + (open ? '<div class="sub">'+g.map(l=>itemHTML(l,true)).join('')+'</div>' : '');
+      </div>` + (open ? '<div class="sub">'+g.map(l=>itemHTML(l, !shops)).join('')+'</div>' : '');
   }).join('') + '</div>';
 }
 function goList(){ history.pushState({v:'list', m:S.mode}, '', APP_URL + '?m=' + S.mode); renderList(); }
@@ -371,8 +372,8 @@ function renderFuel(keepScroll){
       const sorted = view === 'store'
         ? g.sort((a,b) => a.st.localeCompare(b.st) || a.city.localeCompare(b.city))
         : g.sort((a,b) => a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
-      const sub = view === 'store' ? [...new Set(g.map(x=>x.st))].sort().join(', ') : [...new Set(g.map(x=>brandOf(x.name)))].length + ' store' + ([...new Set(g.map(x=>brandOf(x.name)))].length>1?'s':'');
-      return `<div class="grp" onclick="fuelGroup('${esc((view + ':' + k).replace(/'/g,"\\'"))}')"><div><span class="chev">${open?'▾':'▸'}</span> <b>${esc(k)}</b> <span class="muted small">· ${esc(sub)}</span></div><span class="badge">${g.length}</span></div>`
+      const nb = [...new Set(g.map(x=>brandOf(x.name)))].length, sub = view === 'store' ? '' : nb + ' store' + (nb>1?'s':'');   // 12/20/26: store groups = just the name
+      return `<div class="grp" onclick="fuelGroup('${esc((view + ':' + k).replace(/'/g,"\\'"))}')"><div><span class="chev">${open?'▾':'▸'}</span> <b>${esc(k)}</b>${sub ? ` <span class="muted small">· ${esc(sub)}</span>` : ''}</div><span class="badge">${g.length}</span></div>`
         + (open ? `<div class="sub list">${sorted.map(x => fuelItem(x, view === 'store' ? esc(x.st) : '')).join('')}</div>` : '');
     }).join('') || '<div class="spin">No stops match.</div>';
   }
@@ -424,10 +425,11 @@ function renderLoc(d){
   const addr = shop ? (L.addr || '') : [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr || L.name);
   const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Shop hours',L.hours],['Exit / directions',L.directions]]
-                       : [['Receiving hours',L.hours],['Delivery days',L.days],['Overnight (roster)',L.overnight]])
+                       : [['Receiving hours',L.hours],['Delivery days',L.days],['Phone',L.phone],['Appt contact',L.contact],['Scheduling',L.web],['Overnight (roster)',L.overnight]])
     .filter(r=>r[1] && r[1]!=='N/A');
   const rosterTitle = shop ? 'From the JB Hunt shop list' : 'From the customer roster';
-  const rowV = r => r[0]==='Phone' ? `<a href="tel:${esc(String(r[1]).replace(/[^0-9+]/g,''))}">${esc(r[1])}</a>` : esc(r[1]);
+  const rowV = r => r[0]==='Phone' ? String(r[1]).split(/\s*[\/|]\s*|\s+or\s+/i).map(p => /\d{3}\D*\d{3}\D*\d{4}/.test(p) ? `<a href="tel:${esc((p.match(/\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}/)||[''])[0].replace(/\D/g,''))}">${esc(p)}</a>` : esc(p)).join(' / ')
+    : r[0]==='Scheduling' && /^https?:\/\//i.test(String(r[1])) ? `<a href="${esc(r[1])}" target="_blank" rel="noopener">${esc(String(r[1]).replace(/^https?:\/\//,'').slice(0,40))}</a>` : esc(r[1]);
   const intel = d.summary.map(s => {
     if(!s.value) return `<div class="q"><div class="lbl">${esc(s.label)}</div><div class="ans none">No reports yet</div></div>`;
     const old = (Date.now()-s.ts) > 180*864e5;
@@ -443,7 +445,6 @@ function renderLoc(d){
       <div class="links">
         <a href="https://www.google.com/maps/dir/?api=1&destination=${dest}" target="_blank">Directions</a>
         <button onclick="toggleFav('${esc(L.id)}')">${isFav(L.id)?'★ Favorite':'☆ Add to favorites'}</button>
-        <button onclick="shareLink()">Copy link</button>
       </div>
     </div>
     <div class="card intel"><h3>Driver reports · ${d.surveyCount} total${d.lastTs?' · last '+esc(ago(d.lastTs)):''}</h3>${intel}</div>
