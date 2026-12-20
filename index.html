@@ -190,7 +190,7 @@ async function call(fn, arg){
       headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify({action: POSTS[fn], payload:arg}) });
   } else {
-    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetTrailer:'trailer', apiGetTruck:'truck'}[fn];
+    const action = {apiGetBootstrap:'bootstrap', apiGetLocation:'location', apiGetPhoto:'photo', apiGetFuelStops:'fuel', apiGetContacts:'contacts', apiGetTrailer:'trailer', apiGetTruck:'truck'}[fn];
     r = await fetch(API_URL + '?action=' + action + (arg ? '&id=' + encodeURIComponent(arg) : ''), { credentials:'omit', redirect:'follow', cache:'no-store' });
   }
   if (!r.ok) throw new Error('Network error ' + r.status);
@@ -299,16 +299,16 @@ function renderHome(){
       <div><div class="t1">Deliveries</div><div class="t2">${S.locations.length} customer stops${dn?' · '+dn+' reports':''}</div></div></div>
     <div class="tile" onclick="openMode('shops')"><div class="ic">🔧</div>
       <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
+    <div class="tile" onclick="openContacts()"><div class="ic">📞</div>
+      <div><div class="t1">Important Numbers</div><div class="t2">Roadside · fuel desk · lumpers · help desk · TreeHouse</div></div></div>
     <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
       <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
-    <div class="tile" onclick="openPod()"><div class="ic">📄</div>
-      <div><div class="t1">Send POD</div><div class="t2">Snap your signed POD · goes straight to the office</div></div></div>
-    <div class="tile" onclick="openLumper()"><div class="ic">🧾</div>
-      <div><div class="t1">Send Lumper Receipt</div><div class="t2">Snap the receipt · goes straight to the office</div></div></div>
+    <div class="tile" onclick="renderPaperMenu()"><div class="ic">🧾</div>
+      <div><div class="t1">Paperwork &amp; Receipts</div><div class="t2">POD · lumper receipt · washout</div></div></div>
     <div class="tile" onclick="openTruckDefect()"><div class="ic">🚛</div>
       <div><div class="t1">Report Truck Defect</div><div class="t2">Something wrong with your tractor</div></div></div>
     <div class="tile post" onclick="openMode('post')"><div class="ic">📋</div>
-      <div><div class="t1">Post-Trip &amp; Trailers</div><div class="t2">Inspection · washout · trailer lookup</div></div></div>
+      <div><div class="t1">Post-Trip &amp; Trailers</div><div class="t2">Inspection · trailer lookup</div></div></div>
     <button class="mgrlink" onclick="openManager()">Manager tools</button>
   </div>`;
 }
@@ -390,6 +390,24 @@ function renderFuel(keepScroll){
     ${body}`;
   const fq = $('#fuelQ'); fq.addEventListener('input', e => { FUEL_UI.q = e.target.value; const pos = e.target.selectionStart; renderFuel(true); const n = $('#fuelQ'); n.focus(); try { n.setSelectionRange(pos,pos); } catch(_){} });
   if (!keepScroll) window.scrollTo(0,0);
+}
+
+/* ---------- important numbers (12/20/26) - live from the Master's Treehouse Homepage ---------- */
+function fmtPhone(d){ d = String(d).replace(/\D/g,''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : d; }
+function openContacts(noPush){
+  if(!noPush) history.pushState({v:'contacts'}, '', APP_URL + '?m=contacts');
+  S.view='contacts'; setHeader('Important Numbers', 'goHome', false); setBar('');
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('contacts') || 'null'); } catch(e){}
+  const draw = (list, note) => {
+    $('#main').innerHTML = `<div class="list">${list.map(c => `<a class="item fuel" href="tel:${esc(c.dial)}">
+        <div><div class="nm">${esc(c.label)}</div><div class="muted small">${esc(fmtPhone(c.dial))}</div></div>
+        <div class="right" style="font-size:22px">📞</div></a>`).join('') || '<div class="spin">No numbers found.</div>'}</div>
+      <div class="muted small" style="text-align:center;margin-top:10px">Tap a number to call.${note ? ' ' + note : ''}</div>`;
+  };
+  if (saved) draw(saved); else $('#main').innerHTML = '<div class="spin">Loading numbers…</div>';
+  call('apiGetContacts').then(d => { try { localStorage.setItem('contacts', JSON.stringify(d.contacts)); } catch(e){} if (S.view === 'contacts') draw(d.contacts); })
+    .catch(e => { if (saved) { if (S.view === 'contacts') draw(saved, 'Offline - showing saved list.'); } else $('#main').innerHTML = '<div class="card err">Could not load numbers: ' + esc(e.message||e) + '</div>'; });
+  window.scrollTo(0,0);
 }
 
 /* ---------- location detail ---------- */
@@ -479,11 +497,12 @@ function wireForm(){
     if(on) delete F.answers[k]; else { b.classList.add('on'); F.answers[k]=b.dataset.v; }
     applyShowIf();
   }));
-  $('#pics').addEventListener('change', async e => {
+  const addPics = async e => {
     for(const f of [...e.target.files]){ if(F.photos.length>=4) break; F.photos.push(await shrink(f)); }
     $('#thumbs').innerHTML = F.photos.map(p=>`<img src="${p}">`).join('');
     e.target.value='';
-  });
+  };
+  $('#pics').addEventListener('change', addPics); $('#picsLib').addEventListener('change', addPics);
 }
 function collectAnswers(){
   document.querySelectorAll('[data-k]:not(.chips)').forEach(el => { const w=el.closest('.qw'); if(w && w.style.display==='none') return;
@@ -491,7 +510,8 @@ function collectAnswers(){
 }
 const PARKED = `<label class="parked"><input type="checkbox" id="parked"><span><b>I'm parked.</b><br><span class="small muted">Only fill this out when the truck is stopped.</span></span></label>`;
 const PHOTOS = `<label class="f">Photos (optional, up to 4)</label>
-      <input type="file" id="pics" accept="image/*" capture="environment" multiple>
+      <label class="btn ghost" style="text-align:center">📷 Take photo<input type="file" id="pics" accept="image/*" capture="environment" style="display:none"></label>
+      <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="picsLib" accept="image/*" multiple style="display:none"></label>
       <div class="thumbs" id="thumbs"></div>`;
 function openForm(){
   const L = S.current.loc; F = { answers:{}, photos:[] };
@@ -563,7 +583,7 @@ const PT_WORDS = { 'Tires':/tire/i, 'Skirting':/skirt/i, 'Mud flap':/mud ?flap/i
   'Nose panel':/nose|front panel/i, 'Left door':/left door|driver.?side door/i, 'Right door':/right door|passenger.?side door/i,
   'Door handle / lock':/handle|lock|latch|cam/i, 'Door seals':/seal/i, 'Bumper':/bumper|icc/i, 'License plate':/plate|registration/i,
   'Fuel tank / cap':/fuel|tank|cap/i, 'Display / alarm':/alarm|code|display|controller/i, 'Won\'t run':/start|run|engine|dead/i,
-  'Panel / door':/panel|door/i, 'Leak':/leak/i,
+  'Panel / door':/panel|door/i, 'Leak':/leak/i, 'Check engine light':/check engine|engine light|\bcel\b/i,
   'Floor':/floor/i, 'Ceiling':/ceiling|roof/i, 'Walls / liner':/wall|liner|lining/i, 'E-track / logistic posts':/e.?track|logistic|post/i,
   'Bulkhead':/bulkhead/i, 'Air chute':/chute|duct/i, 'Dirty / smell':/dirt|smell|odor|clean/i };
 // Report Truck Defect (12/17/26): same flow, truck zones
@@ -572,7 +592,7 @@ const TRUCK_ZONES = {
   'Passenger Side': ['Tires','Mirror','Door','Steps / fairing','Lights','Fuel tank','Other'],
   'Front':          ['Check engine / engine','Windshield','Headlights / fog','Bumper / grille guard','Hood','Other'],
   'Rear':           ['Air lines / glad hands','7-way / pigtail','Fifth wheel','Mud flaps','Lights','Frame','Other'],
-  'In Cab':         ['Bunk heater','Inverter','A/C / heat','Tablet','LYTX','Geotab / 360','Seat','Door / window','Other'],
+  'In Cab':         ['Check engine light','Bunk heater','Inverter','A/C / heat','Tablet','LYTX','Geotab / 360','Seat','Door / window','Other'],
 };
 Object.assign(PT_WORDS, { 'Mirror':/mirror/i, 'Door':/door/i, 'Steps / fairing':/step|fairing/i, 'Fuel tank':/fuel tank|fuel cap|tank/i,
   'Check engine / engine':/engine|check eng|cel\b/i, 'Windshield':/windshield|glass/i, 'Headlights / fog':/headlight|fog|high beam/i,
@@ -589,8 +609,6 @@ function renderPostMenu(noPush){
   $('#main').innerHTML = `<div class="home">
     <div class="tile post" onclick="openPostForm(false)"><div class="ic">📋</div>
       <div><div class="t1">Post-Trip Inspection</div><div class="t2">Trailer check after you drop</div></div></div>
-    <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
-      <div><div class="t1">Report Washout</div><div class="t2">Log a washout with the receipt</div></div></div>
     <div class="tile" onclick="openTrailerLookup()"><div class="ic">🔎</div>
       <div><div class="t1">Trailer Lookup</div><div class="t2">See what's already reported before you pull it</div></div></div>
   </div>`;
@@ -629,6 +647,21 @@ function openPostForm(asMgr){
   window.scrollTo(0,0);
 }
 function backToPostMenu(){ renderPostMenu(); }
+// 12/20/26: POD, lumper receipt and washout live together
+function renderPaperMenu(noPush){
+  if(!noPush) history.pushState({v:'paper'}, '', APP_URL + '?m=paper');
+  S.view='paper'; S.current=null; setHeader('Paperwork & Receipts', 'goHome', false); setBar('');
+  $('#main').innerHTML = `<div class="home">
+    <div class="tile" onclick="openPod()"><div class="ic">📄</div>
+      <div><div class="t1">Send POD</div><div class="t2">Snap your signed POD · filed with the BOLs</div></div></div>
+    <div class="tile" onclick="openLumper()"><div class="ic">🧾</div>
+      <div><div class="t1">Send Lumper Receipt</div><div class="t2">Comcheck, paid out of pocket, or other</div></div></div>
+    <div class="tile" onclick="openWashout()"><div class="ic">🧽</div>
+      <div><div class="t1">Report Washout</div><div class="t2">Blue Beacon, paid out of pocket, or other</div></div></div>
+  </div>`;
+  window.scrollTo(0,0);
+}
+function backToPaper(){ renderPaperMenu(); }
 function asMgrBack(){ return S.postFromMenu ? true : undefined; }
 
 async function ptLoad(){
@@ -744,7 +777,8 @@ function ptRender(){
   if (P.ten && !isTruck()) { const w = document.querySelector('#ptBody .qw[data-q="washout"]');
     if (w) w.insertAdjacentHTML('afterend', `<div class="muted small" style="margin:-2px 0 8px">${d.washed ? 'Last washout: <b>' + esc(d.washed.date) + '</b> · ' + esc(d.washed.how) + (d.washed.by ? ' (' + esc(d.washed.by) + ')' : '') : 'No washout on file.'}</div>`); }
   if (P.adding) { const t = $('#addTxt'); if (t) t.addEventListener('input', e => P.adding.text = e.target.value);
-    const f = $('#addPic'); if (f) f.addEventListener('change', async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } }); }
+    const pick = async e => { const file = e.target.files[0]; if (file){ P.adding.photo = await shrink(file); ptRender(); } };
+    ['#addPic','#addLib'].forEach(id => { const f = $(id); if (f) f.addEventListener('change', pick); }); }
   ptLoadPhotos();
 }
 function ptSidesCard(d){
@@ -808,7 +842,8 @@ function ptAddHTML(){
   const needPhoto = a.dup === 'new';
   return `<div class="addbox"><div><b>${esc(a.side)} · ${esc(a.zone)}</b>${needPhoto?' <span class="req small">photo required</span>':''}</div>
     <textarea id="addTxt" placeholder="What's wrong? (optional)" style="margin-top:8px">${esc(a.text)}</textarea>
-    <label class="btn ghost" style="margin-top:8px;text-align:center">${a.photo?'Retake photo':'📷 Add photo'}<input type="file" id="addPic" accept="image/*" style="display:none"></label>
+    <label class="btn ghost" style="margin-top:8px;text-align:center">📷 ${a.photo?'Retake photo':'Take photo'}<input type="file" id="addPic" accept="image/*" capture="environment" style="display:none"></label>
+    <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="addLib" accept="image/*" style="display:none"></label>
     ${a.photo ? `<div class="thumbs"><img src="${a.photo}"></div>` : ''}
     <div class="two" style="margin-top:8px"><div><button class="btn ghost" onclick="P.adding=null;ptRender()">Cancel</button></div>
       <div><button class="btn primary" onclick="ptAddDone()">Add issue</button></div></div></div>`;
@@ -914,7 +949,7 @@ function podShrink(file){   // bigger + sharper than issue photos so the POD sta
 const DOCS = {
   pod:    { v:'pod',    title:'Send POD', fn:'apiSubmitPod', trailer:false, one:'page',
             take:'Take photo of POD', more:'Add another page', tip:'One photo per page. Lay it flat, good light, whole page in the frame.', done:'POD sent' },
-  lumper: { v:'lumper', title:'Send Lumper Receipt', fn:'apiSubmitLumper', trailer:true, one:'receipt',
+  lumper: { v:'lumper', title:'Send Lumper Receipt', fn:'apiSubmitLumper', trailer:true, pay:true, one:'receipt',
             take:'Take photo of receipt', more:'Add another receipt', tip:'One photo per receipt. Flat, good light, the total and date readable.', done:'Lumper receipt sent' },
 };
 let DOCK = 'pod';
@@ -926,7 +961,7 @@ function openDoc(kind, noPush){
   if (DOCK !== kind) POD = null;
   DOCK = kind;
   POD = POD && POD.photos.length ? POD : { photos:[] };
-  S.view=C.v; setHeader(C.title, 'goHome', false);
+  S.view=C.v; setHeader(C.title, 'backToPaper', false);
   const n = POD.photos.length, pl = n === 1 ? C.one : C.one + 's';
   $('#main').innerHTML = `<div class="card">
       <div class="two">
@@ -934,20 +969,30 @@ function openDoc(kind, noPush){
         <div><label class="f" style="margin-top:0">Load # or Shipment ID <span class="req">*</span></label><input class="t" id="pLoad" autocapitalize="characters" autocomplete="off" value="${esc(POD.load||'')}"></div>
       </div>
       ${C.trailer ? `<label class="f">Trailer #</label><input class="t" id="pTrailer" inputmode="numeric" autocomplete="off" placeholder="077647" value="${esc(POD.trailer||'')}">` : ''}
-      <label class="btn primary" style="margin-top:14px;text-align:center">📷 ${n ? C.more : C.take}<input type="file" id="pPic" accept="image/*" capture="environment" style="display:none"></label>
-      <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="pLib" accept="image/*" multiple style="display:none"></label>
+      ${C.pay ? `<label class="f">How was it paid? <span class="req">*</span></label>
+      <div class="chips big2">${['Comcheck','Personally paid','Other'].map(v=>`<button type="button" class="chip${POD.pay===v?' on':''}" onclick="podPay('${v}')">${v}</button>`).join('')}</div>
+      ${POD.pay==='Comcheck' ? `<label class="f">Comcheck # / express code <span class="req">*</span></label><input class="t" id="pCc" autocomplete="off" autocapitalize="characters" value="${esc(POD.cc||'')}">` : ''}
+      ${POD.pay==='Personally paid' ? `<label class="f">Amount to be reimbursed <span class="req">*</span></label><input class="t" id="pAmt" inputmode="decimal" placeholder="$0.00" value="${esc(POD.amt||'')}"><div class="muted small" style="margin-top:4px">One receipt per send, so each amount stays right.</div>` : ''}
+      ${POD.pay==='Other' ? `<label class="f">How was it paid? <span class="req">*</span></label><input class="t" id="pOther" autocomplete="off" placeholder="e.g. customer paid, EFS" value="${esc(POD.other||'')}">` : ''}` : ''}
+      ${(C.pay && POD.pay==='Personally paid' && n) ? '' : `<label class="btn primary" style="margin-top:14px;text-align:center">📷 ${n ? C.more : C.take}<input type="file" id="pPic" accept="image/*" capture="environment" style="display:none"></label>
+      <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="pLib" accept="image/*" multiple style="display:none"></label>`}
       ${n ? `<div class="thumbs" style="margin-top:10px">${POD.photos.map((p,i)=>`<span style="position:relative;display:inline-block"><img src="${p}"><button class="xbtn" style="position:absolute;top:-6px;right:-6px" onclick="podRemove(${i})">✕</button></span>`).join('')}</div>
         <div class="muted small">${n} ${pl} ready. ${C.tip}</div>` : `<div class="muted small" style="margin-top:8px">${C.tip}</div>`}
     </div>`;
-  const keep = () => { POD.load = $('#pLoad').value; POD.alpha = $('#pAlpha').value; if ($('#pTrailer')) POD.trailer = $('#pTrailer').value; };
-  $('#pLoad').addEventListener('input', keep); $('#pAlpha').addEventListener('input', keep); if ($('#pTrailer')) $('#pTrailer').addEventListener('input', keep);
+  const keep = podKeep;
+  ['#pLoad','#pAlpha','#pTrailer','#pCc','#pAmt','#pOther'].forEach(id => { const el = $(id); if (el) el.addEventListener('input', keep); });
   const add = async files => { for (const f of files) { if (POD.photos.length >= 10) { toast('10 max'); break; } const d = await podShrink(f); if (d) POD.photos.push(d); } keep(); openDoc(kind, true); };
-  $('#pPic').addEventListener('change', e => add([...e.target.files]));
-  $('#pLib').addEventListener('change', e => add([...e.target.files]));
+  if ($('#pPic')) { $('#pPic').addEventListener('change', e => add([...e.target.files])); $('#pLib').addEventListener('change', e => add([...e.target.files])); }
   setBar(n ? `<button class="btn primary" id="send" onclick="submitPod()">Send ${n} ${pl}</button>` : '');
   window.scrollTo(0,0);
 }
-function podRemove(i){ POD.photos.splice(i,1); POD.load = $('#pLoad').value; POD.alpha = $('#pAlpha').value; if ($('#pTrailer')) POD.trailer = $('#pTrailer').value; openDoc(DOCK, true); }
+function podKeep(){ const v = id => { const el = $(id); return el ? el.value : undefined; };
+  POD.load = v('#pLoad'); POD.alpha = v('#pAlpha');
+  [['trailer','#pTrailer'],['cc','#pCc'],['amt','#pAmt'],['other','#pOther']].forEach(([k,id]) => { const x = v(id); if (x !== undefined) POD[k] = x; }); }
+function podPay(v){ podKeep(); POD.pay = POD.pay === v ? '' : v;
+  if (POD.pay === 'Personally paid' && POD.photos.length > 1) { POD.photos = POD.photos.slice(0,1); toast('Personally paid: one receipt per send - kept the first photo'); }
+  openDoc(DOCK, true); }
+function podRemove(i){ podKeep(); POD.photos.splice(i,1); openDoc(DOCK, true); }
 async function submitPod(){
   const C = DOCS[DOCK];
   const who = $('#pAlpha').value.trim().toUpperCase(), load = $('#pLoad').value.trim();
@@ -955,12 +1000,19 @@ async function submitPod(){
   if(!who){ toast('Add your alpha'); $('#pAlpha').focus(); return; }
   if(!load){ toast('Add the load # or shipment ID'); $('#pLoad').focus(); return; }
   if(!POD.photos.length){ toast('Take a photo first'); return; }
+  podKeep();
+  if (C.pay) {
+    if (!POD.pay){ toast('Pick how it was paid'); return; }
+    if (POD.pay === 'Comcheck' && !String(POD.cc||'').trim()){ toast('Enter the Comcheck # / express code'); return; }
+    if (POD.pay === 'Personally paid' && !(Number(String(POD.amt||'').replace(/[$,\s]/g,'')) > 0)){ toast('Enter the amount to be reimbursed'); return; }
+    if (POD.pay === 'Other' && !String(POD.other||'').trim()){ toast('Say how it was paid'); return; }
+  }
   store('alpha', who);
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   try{
-    const r = await call(C.fn, { driver: who, load, trailer, photos: POD.photos });
+    const r = await call(C.fn, { driver: who, load, trailer, photos: POD.photos, pay: POD.pay || '', comcheck: (POD.cc||'').trim(), amount: POD.amt || '', other: (POD.other||'').trim() });
     toast(C.done + ' · ' + r.saved + ' ' + (r.saved > 1 ? C.one + 's' : C.one) + '. Thanks.');
-    POD = null; goHome();
+    POD = null; renderPaperMenu();
   }catch(e){ btn.disabled=false; btn.textContent='Send again'; toast('Failed: '+(e.message||e)); }
 }
 
@@ -969,7 +1021,7 @@ let W = null;
 function openWashout(){
   history.pushState({v:'wash'}, '', APP_URL + '?m=wash');
   W = { how:'', photo:'' };
-  S.view='wash'; setHeader('Report Washout', 'backToPostMenu', false);
+  S.view='wash'; setHeader('Report Washout', 'backToPaper', false);
   const today = new Date().toLocaleDateString('en-US', {month:'numeric', day:'numeric', year:'2-digit'});
   $('#main').innerHTML = `<div class="card">
       <div class="two">
@@ -986,14 +1038,16 @@ function openWashout(){
       <div id="wAmtRow" style="display:none"><label class="f">Amount to be reimbursed <span class="req">*</span></label>
         <input class="t" id="wAmt" inputmode="decimal" placeholder="$0.00"></div>
       <label class="f">Receipt photo <span class="req">*</span></label>
-      <label class="btn ghost" style="text-align:center">📷 Take or choose receipt photo<input type="file" id="wPic" accept="image/*" style="display:none"></label>
+      <label class="btn ghost" style="text-align:center">📷 Take photo of receipt<input type="file" id="wPic" accept="image/*" capture="environment" style="display:none"></label>
+      <label class="linkbtn" style="display:block;text-align:center;margin-top:6px">or pick from photos<input type="file" id="wLib" accept="image/*" style="display:none"></label>
       <div class="thumbs" id="wThumb"></div>
     </div>`;
   $('#wHow').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
     W.how = b.dataset.v; $('#wHow').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on', c===b));
     $('#wAmtRow').style.display = W.how === 'Personally paid' ? '' : 'none';
     $('#wOtherRow').style.display = W.how === 'Other' ? '' : 'none'; });
-  $('#wPic').addEventListener('change', async e => { const f = e.target.files[0]; if(!f) return; W.photo = await shrink(f); $('#wThumb').innerHTML = `<img src="${W.photo}">`; });
+  const wPick = async e => { const f = e.target.files[0]; if(!f) return; W.photo = await shrink(f); $('#wThumb').innerHTML = `<img src="${W.photo}">`; };
+  $('#wPic').addEventListener('change', wPick); $('#wLib').addEventListener('change', wPick);
   setBar('<button class="btn primary" id="send" onclick="submitWashout()">Submit washout</button>');
   window.scrollTo(0,0);
 }
@@ -1009,7 +1063,7 @@ async function submitWashout(){
   store('alpha', alpha);
   const btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…';
   try{ await call('apiSubmitWashout', { driver:alpha, trailer:tr, how:W.how, amount:amt, other, photo:W.photo });
-    toast('Washout logged. Thanks.'); renderPostMenu(); }
+    toast('Washout logged. Thanks.'); renderPaperMenu(); }
   catch(e){ btn.disabled=false; btn.textContent='Submit washout'; toast('Failed: '+(e.message||e)); }
 }
 
@@ -1254,13 +1308,15 @@ window.addEventListener('popstate', e => {
   const st = e.state || {};
   if(st.v==='loc' && st.id) openLoc(st.id, true);
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
-  else if(st.v==='post' || st.v==='postmenu' || st.v==='wash') renderPostMenu(true);
+  else if(st.v==='post' || st.v==='postmenu') renderPostMenu(true);
+  else if(st.v==='paper' || st.v==='wash') renderPaperMenu(true);
   else if(st.v==='tlook') openTrailerLookup(true);
   else if(st.v==='truck') openTruckDefect(true);
   else if(st.v==='pod') openPod(true);
   else if(st.v==='lumper') openLumper(true);
   else if(st.v==='mgr') openManager(true);
   else if(st.v==='fuel') openFuel(true);
+  else if(st.v==='contacts') openContacts(true);
   else renderHome();
 });
 
@@ -1272,13 +1328,15 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
   if(!booted){ booted = true;
     if(INITIAL_LOC){ history.replaceState({v:'loc',id:INITIAL_LOC}, ''); openLoc(INITIAL_LOC, true); }
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
-    else if(INITIAL_MODE==='post' || INITIAL_MODE==='wash'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
+    else if(INITIAL_MODE==='post'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
+    else if(INITIAL_MODE==='paper' || INITIAL_MODE==='wash'){ history.replaceState({v:'paper'}, ''); renderPaperMenu(true); }
     else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
     else if(INITIAL_MODE==='truck'){ history.replaceState({v:'truck'}, ''); openTruckDefect(true); }
     else if(INITIAL_MODE==='pod'){ history.replaceState({v:'pod'}, ''); openPod(true); }
     else if(INITIAL_MODE==='lumper'){ history.replaceState({v:'lumper'}, ''); openLumper(true); }
     else if(INITIAL_MODE==='mgr'){ history.replaceState({v:'mgr'}, ''); openManager(true); }
     else if(INITIAL_MODE==='fuel'){ history.replaceState({v:'fuel'}, ''); openFuel(true); }
+    else if(INITIAL_MODE==='contacts'){ history.replaceState({v:'contacts'}, ''); openContacts(true); }
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
