@@ -245,7 +245,7 @@ function itemHTML(l, inGroup){
 function toggleGroup(c){ if(c!=='__noop') OPEN[c]=!OPEN[c]; try{localStorage.setItem('openGroups',JSON.stringify(OPEN))}catch(e){} renderList(); }
 function renderList(){
   if(!MODES[S.mode]) return renderHome();
-  S.view='list'; S.current=null; setHeader(MODES[S.mode].title, 'goHome', true); setBar('');
+  S.view='list'; S.current=null; setHeader(MODES[S.mode].title, 'backToPlaces', true); setBar('');
   $('#q').placeholder = MODES[S.mode].ph;
   const all = listFor(S.mode);
   const q = $('#q').value.trim().toLowerCase();
@@ -295,14 +295,10 @@ function renderHome(){
   S.view='home'; S.mode='home'; S.current=null; setHeader('TreeHouse Driver Intel', false, false); setBar('');
   const dn = S.locations.reduce((t,l)=>t+(l.n||0),0), sn = S.shops.reduce((t,l)=>t+(l.n||0),0);
   $('#main').innerHTML = `<div class="home">
-    <div class="tile" onclick="openMode('deliveries')"><div class="ic">📦</div>
-      <div><div class="t1">Deliveries</div><div class="t2">${S.locations.length} customer stops${dn?' · '+dn+' reports':''}</div></div></div>
-    <div class="tile" onclick="openMode('shops')"><div class="ic">🔧</div>
-      <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
     <div class="tile" onclick="openContacts()"><div class="ic">📞</div>
       <div><div class="t1">Important Numbers</div><div class="t2">Roadside · fuel desk · lumpers · help desk · TreeHouse</div></div></div>
-    <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
-      <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops by state</div></div></div>
+    <div class="tile" onclick="renderPlacesMenu()"><div class="ic">📍</div>
+      <div><div class="t1">Locations</div><div class="t2">Deliveries · JB Hunt shops · fuel stops</div></div></div>
     <div class="tile" onclick="renderPaperMenu()"><div class="ic">🧾</div>
       <div><div class="t1">Paperwork &amp; Receipts</div><div class="t2">POD · lumper receipt · washout</div></div></div>
     <div class="tile" onclick="openTruckDefect()"><div class="ic">🚛</div>
@@ -320,7 +316,7 @@ try { FUEL = JSON.parse(localStorage.getItem('fuel') || 'null'); } catch(e){}
 const brandOf = n => (String(n).toUpperCase().replace(/\s*#?\s*\d+[A-Z]?\s*$/,'').replace(/\s+/g,' ').trim() || String(n).toUpperCase()).replace(/^FLYNG J$/,'FLYING J');
 function openFuel(noPush){
   if(!noPush) history.pushState({v:'fuel'}, '', APP_URL + '?m=fuel');
-  S.view='fuel'; S.mode='fuel'; S.current=null; setHeader('Fuel Stops', 'goHome', false); setBar('');
+  S.view='fuel'; S.mode='fuel'; S.current=null; setHeader('Fuel Stops', 'backToPlaces', false); setBar('');
   renderFuel();
   call('apiGetFuelStops').then(d => {
     FUEL = d; try { localStorage.setItem('fuel', JSON.stringify(d)); } catch(e){}
@@ -662,6 +658,22 @@ function renderPaperMenu(noPush){
   window.scrollTo(0,0);
 }
 function backToPaper(){ renderPaperMenu(); }
+// 12/20/26: Deliveries, JB Hunt Shops and Fuel Stops live together
+function renderPlacesMenu(noPush){
+  if(!noPush) history.pushState({v:'places'}, '', APP_URL + '?m=places');
+  S.view='places'; S.mode='places'; S.current=null; setHeader('Locations', 'goHome', false); setBar('');
+  const dn = S.locations.reduce((t,l)=>t+(l.n||0),0), sn = S.shops.reduce((t,l)=>t+(l.n||0),0);
+  $('#main').innerHTML = `<div class="home">
+    <div class="tile" onclick="openMode('deliveries')"><div class="ic">📦</div>
+      <div><div class="t1">Deliveries</div><div class="t2">${S.locations.length} customer stops${dn?' · '+dn+' reports':''}</div></div></div>
+    <div class="tile" onclick="openMode('shops')"><div class="ic">🔧</div>
+      <div><div class="t1">JB Hunt Shops</div><div class="t2">${S.shops.length} shops${sn?' · '+sn+' reports':''}</div></div></div>
+    <div class="tile" onclick="openFuel()"><div class="ic">⛽</div>
+      <div><div class="t1">Fuel Stops</div><div class="t2">Approved fuel stops · by state, by store, near me</div></div></div>
+  </div>`;
+  window.scrollTo(0,0);
+}
+function backToPlaces(){ renderPlacesMenu(); }
 function asMgrBack(){ return S.postFromMenu ? true : undefined; }
 
 async function ptLoad(){
@@ -1310,6 +1322,7 @@ window.addEventListener('popstate', e => {
   else if(st.v==='list' && MODES[st.m]){ S.mode = st.m; renderList(); }
   else if(st.v==='post' || st.v==='postmenu') renderPostMenu(true);
   else if(st.v==='paper' || st.v==='wash') renderPaperMenu(true);
+  else if(st.v==='places') renderPlacesMenu(true);
   else if(st.v==='tlook') openTrailerLookup(true);
   else if(st.v==='truck') openTruckDefect(true);
   else if(st.v==='pod') openPod(true);
@@ -1330,6 +1343,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else if(MODES[INITIAL_MODE]){ S.mode = INITIAL_MODE; history.replaceState({v:'list',m:INITIAL_MODE}, ''); renderList(); }
     else if(INITIAL_MODE==='post'){ history.replaceState({v:'postmenu'}, ''); renderPostMenu(true); }
     else if(INITIAL_MODE==='paper' || INITIAL_MODE==='wash'){ history.replaceState({v:'paper'}, ''); renderPaperMenu(true); }
+    else if(INITIAL_MODE==='places'){ history.replaceState({v:'places'}, ''); renderPlacesMenu(true); }
     else if(INITIAL_MODE==='tlook'){ history.replaceState({v:'tlook'}, ''); openTrailerLookup(true); }
     else if(INITIAL_MODE==='truck'){ history.replaceState({v:'truck'}, ''); openTruckDefect(true); }
     else if(INITIAL_MODE==='pod'){ history.replaceState({v:'pod'}, ''); openPod(true); }
@@ -1340,6 +1354,7 @@ function boot(d){ const hadPostQs = S.postQuestions.length; S.locations = d.loca
     else { history.replaceState({v:'home'}, ''); renderHome(); } }
   else if(S.view==='list') renderList();
   else if(S.view==='home') renderHome();
+  else if(S.view==='places') renderPlacesMenu(true);
   else if(S.view==='post' && !hadPostQs && S.postQuestions.length && P && P.data) ptRender(); }
 try { const c = localStorage.getItem('boot'); if (c) boot(JSON.parse(c)); } catch(e){}
 call('apiGetBootstrap').then(boot).catch(e => {
