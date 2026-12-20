@@ -425,7 +425,7 @@ function renderLoc(d){
   const addr = shop ? (L.addr || '') : [L.addr, L.city, L.state, L.zip].filter(Boolean).join(', ');
   const dest = (L.lat!=null) ? L.lat+','+L.lng : encodeURIComponent(addr || L.name);
   const roster = (shop ? [['Type',L.type],['Shop code',L.code],['Shop hours',L.hours],['Exit / directions',L.directions]]
-                       : [['Receiving hours',L.hours],['Delivery days',L.days],['Phone',L.phone],['Appt contact',L.contact],['Scheduling',L.web],['Overnight (roster)',L.overnight]])
+                       : [['Receiving hours',L.hours],['Delivery days',L.days],['Overnight (roster)',L.overnight]]   /* 12/20/26: no phone / contact / scheduling for drivers */)
     .filter(r=>r[1] && r[1]!=='N/A');
   const rosterTitle = shop ? 'From the JB Hunt shop list' : 'From the customer roster';
   const rowV = r => r[0]==='Phone' ? String(r[1]).split(/\s*[\/|]\s*|\s+or\s+/i).map(p => /\d{3}\D*\d{3}\D*\d{4}/.test(p) ? `<a href="tel:${esc((p.match(/\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}/)||[''])[0].replace(/\D/g,''))}">${esc(p)}</a>` : esc(p)).join(' / ')
